@@ -1,0 +1,2 @@
+#!/usr/bin/env node
+import("/sdcard/middleman/hackathon/prava/cli/dist/index.js");

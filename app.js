@@ -1,0 +1,137 @@
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ok, fail } from './index.js'
+import { listCards, deleteCard } from './card-enrollment.js'
+import { createMandateSetup, getSessionResult, chargeMandate, reportCharge, listMandates, getMandate, cancelMandate, pauseMandate, resumeMandate } from './mandate.js'
+import { getStatus, linkAgent, pollLink, unlink } from './agent.js'
+import { searchProducts, getProduct, quoteVariant, listAddresses } from './ucp.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const HTML_PATH = path.resolve(__dirname, 'index.html')
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = ''
+    req.on('data', (c) => data += c)
+    req.on('end', () => {
+      try { resolve(JSON.parse(data)) }
+      catch { resolve({}) }
+    })
+  })
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost')
+  const pathname = url.pathname
+  const method = req.method
+
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  if (method === 'OPTIONS') { res.writeHead(204); res.end(); return }
+
+  // Serve HTML
+  if (pathname === '/' && method === 'GET') {
+    try {
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(fs.readFileSync(HTML_PATH, 'utf-8'))
+    } catch { fail(res, 500, 'HTML not found') }
+    return
+  }
+
+  // ── Cards ──
+  if (pathname === '/api/cards' && method === 'GET') {
+    const r = await listCards()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/cards/delete' && method === 'POST') {
+    const b = await readBody(req)
+    const r = await deleteCard(b.card_id)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  // ── Mandates ──
+  if (pathname === '/api/mandates' && method === 'GET') {
+    const r = await listMandates()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/mandate/create' && method === 'POST') {
+    const b = await readBody(req)
+    const r = await createMandateSetup(b.card_id || null)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  const sessionMatch = pathname.match(/^\/api\/session\/([^/]+)\/result$/)
+  if (sessionMatch && method === 'GET') {
+    const r = await getSessionResult(sessionMatch[1])
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  const mandateMatch = pathname.match(/^\/api\/mandate\/([^/]+)$/)
+  if (mandateMatch && method === 'GET') {
+    const r = await getMandate(mandateMatch[1])
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  const chargeMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/charge$/)
+  if (chargeMatch && method === 'POST') {
+    const b = await readBody(req)
+    const r = await chargeMandate(chargeMatch[1], b.amount)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  const reportMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/charges\/([^/]+)\/report$/)
+  if (reportMatch && method === 'POST') {
+    const b = await readBody(req)
+    const r = await reportCharge(reportMatch[1], reportMatch[2], b.status, b.amount)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  // ── Agent ──
+  if (pathname === '/api/agent/status' && method === 'GET') {
+    const r = getStatus()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/agent/link' && method === 'POST') {
+    const b = await readBody(req)
+    const r = linkAgent(b.name || 'Agent', b.platform || 'custom')
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/agent/poll' && method === 'POST') {
+    const r = pollLink()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/agent/unlink' && method === 'POST') {
+    const r = unlink()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  // ── UCP ──
+  if (pathname === '/api/ucp/search' && method === 'GET') {
+    const q = url.searchParams.get('q')
+    const limit = url.searchParams.get('limit') || 10
+    const intent = url.searchParams.get('intent') || undefined
+    if (!q) return fail(res, 400, 'Missing query parameter q')
+    const r = searchProducts(q, { limit: Number(limit), intent })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/ucp/product' && method === 'GET') {
+    const pid = url.searchParams.get('pid')
+    const merchant = url.searchParams.get('merchant')
+    if (!pid || !merchant) return fail(res, 400, 'Missing pid or merchant')
+    const r = getProduct(pid, merchant)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/ucp/quote' && method === 'POST') {
+    const b = await readBody(req)
+    if (!b.variant_id || !b.merchant) return fail(res, 400, 'Missing variant_id or merchant')
+    const r = quoteVariant(b.variant_id, b.merchant, { quantity: b.quantity || 1 })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  fail(res, 404, 'Not found')
+}
+
+const PORT = Number(process.env.PORT || 3100)
+const server = http.createServer(handle)
+server.listen(PORT, () => {
+  console.log(`Modular Wallet running at http://localhost:${PORT}`)
+})

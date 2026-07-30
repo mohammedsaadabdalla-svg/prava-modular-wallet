@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prava Modular Wallet</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;display:flex;flex-direction:column;align-items:center}
+.container{max-width:640px;width:100%}
+h1{font-size:22px;font-weight:600}
+.sub{color:#6e6e73;font-size:14px;margin-bottom:16px}
+.tabs{display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:10px 18px;border-radius:10px;border:none;font-size:14px;font-weight:500;cursor:pointer;background:#e8e8ed;color:#6e6e73}
+.tab.active{background:#0071e3;color:#fff}
+.tc{display:none}
+.tc.active{display:block}
+.box{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.box h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:10px}
+.btn{display:inline-block;padding:10px 18px;border-radius:10px;border:none;font-size:14px;font-weight:500;cursor:pointer;margin:4px}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.btn-p{background:#0071e3;color:#fff}
+.btn-o{background:transparent;color:#0071e3;border:1.5px solid #0071e3}
+.btn-s{background:#34c759;color:#fff}
+.btn-d{background:#ff3b30;color:#fff}
+.btn-sm{padding:6px 12px;font-size:12px}
+.inp{width:100%;padding:10px 14px;border:1.5px solid #d1d5db;border-radius:10px;font-size:14px;margin-bottom:8px}
+.inp:focus{outline:none;border-color:#0071e3}
+.row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #e8e8ed;border-radius:10px;margin-bottom:8px}
+.ri{flex:1}
+.ri .l{font-size:14px;font-weight:500}
+.ri .d{font-size:12px;color:#6e6e73}
+.badge{font-size:11px;padding:2px 8px;border-radius:4px;background:#e8f5e9;color:#2e7d32;white-space:nowrap}
+.mono{font-family:'SF Mono',monospace;font-size:12px;background:#f5f5f7;padding:10px;border-radius:8px;line-height:1.6;margin-top:6px;word-break:break-all}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.st{display:inline-block;padding:8px 12px;border-radius:8px;font-size:13px;margin:4px 0}
+.st.g{background:#e8f5e9;color:#2e7d32}
+.st.r{background:#fbe9e7;color:#c62828}
+.st.b{background:#e3f2fd;color:#1565c0}
+.st.y{background:#fff8e1;color:#f57f17}
+.h{display:none!important}
+.mt{margin-top:8px}
+.mb{margin-bottom:8px}
+a{color:#0071e3}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Prava Wallet</h1>
+<p class="sub">Cards · Mandates · Agent · UCP</p>
+
+<div class="tabs" id="tabs">
+  <button class="tab active" data-tab="cards">Cards</button>
+  <button class="tab" data-tab="mandates">Mandates</button>
+  <button class="tab" data-tab="agent">Agent</button>
+  <button class="tab" data-tab="ucp">UCP Search</button>
+</div>
+
+<!-- Cards -->
+<div class="tc active" id="tc-cards">
+  <div class="box" id="cards-view">
+    <h3>Saved Cards</h3>
+    <div id="card-list">Loading...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm" id="card-refresh">Refresh</button>
+      <button class="btn btn-s btn-sm" id="card-add">+ Add Card</button>
+    </div>
+  </div>
+  <div class="box h" id="card-add-view">
+    <h3>Add Card</h3>
+    <div style="font-size:13px;color:#6e6e73;margin-bottom:8px;padding:10px;background:#fff8e1;border-radius:8px">
+      Test card: <b>4622 9431 2313 7789</b> · CVV <b>757</b> · Exp <b>12/27</b><br>
+      If asked for OTP/verification code: <b style="font-size:18px;letter-spacing:3px">456789</b>
+    </div>
+    <div id="card-add-status" class="st b">Creating session...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm h" id="card-open-popup">Open Checkout</button>
+      <button class="btn btn-o btn-sm" id="card-cancel-add">Back</button>
+    </div>
+  </div>
+</div>
+
+<!-- Mandates -->
+<div class="tc" id="tc-mandates">
+  <div class="box" id="mandates-view">
+    <h3>Mandates</h3>
+    <div id="mandate-list">Loading...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm" id="mandate-refresh">Refresh</button>
+      <button class="btn btn-s btn-sm" id="mandate-new">+ New Mandate</button>
+    </div>
+  </div>
+  <div class="box h" id="mandate-setup-view">
+    <h3>Setup Mandate</h3>
+    <div style="font-size:12px;color:#6e6e73;margin-bottom:8px;padding:8px;background:#fff8e1;border-radius:8px">
+      If asked for OTP/verification code: <b style="font-size:16px;letter-spacing:3px">456789</b>
+    </div>
+    <div id="m-setup-status" class="st b">Starting...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm h" id="m-open-popup">Open Approval Page</button>
+      <button class="btn btn-o btn-sm" id="m-cancel">Back</button>
+    </div>
+  </div>
+  <div class="box h" id="charge-view">
+    <h3>Charge Result</h3>
+    <div id="charge-mono" class="mono"></div>
+    <div class="flex mt h" id="charge-actions">
+      <button class="btn btn-s btn-sm" id="charge-app">APPROVED</button>
+      <button class="btn btn-d btn-sm" id="charge-dec">DECLINED</button>
+    </div>
+    <div id="charge-report" class="st h mt"></div>
+  </div>
+</div>
+
+<!-- Agent -->
+<div class="tc" id="tc-agent">
+  <div class="box">
+    <h3>Agent Status</h3>
+    <div id="agent-st" class="st b">Checking...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm" id="agent-check">Check</button>
+      <button class="btn btn-s btn-sm" id="agent-link-btn">Link New Agent</button>
+      <button class="btn btn-d btn-sm h" id="agent-unlink-btn">Unlink</button>
+    </div>
+  </div>
+  <div class="box h" id="agent-link-view">
+    <h3>Link Agent</h3>
+    <input class="inp" id="agent-name" placeholder="Agent name" value="wallet-agent">
+    <div id="agent-url" class="mono h"></div>
+    <div id="agent-poll-st" class="st h"></div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm" id="agent-gen">Generate Link</button>
+      <button class="btn btn-o btn-sm h" id="agent-poll-btn">Check Approval</button>
+      <button class="btn btn-o btn-sm" id="agent-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- UCP -->
+<div class="tc" id="tc-ucp">
+  <div class="box">
+    <h3>Product Search</h3>
+    <div class="flex mb">
+      <input class="inp" id="ucp-q" placeholder="Search products..." style="flex:1;margin-bottom:0">
+      <button class="btn btn-p" id="ucp-go">Search</button>
+    </div>
+    <div id="ucp-res"></div>
+  </div>
+</div>
+</div>
+
+<script>
+const A = ''
+let chargeMdt, chargeTxn
+let pollTimer = null
+
+function $(id){return document.getElementById(id)}
+function h(id){$(id).classList.add('h')}
+function s(id){$(id).classList.remove('h')}
+
+// Tabs
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'))
+  document.querySelectorAll('.tc').forEach(x=>x.classList.remove('active'))
+  t.classList.add('active'); $('tc-'+t.dataset.tab).classList.add('active')
+}))
+
+function openCheckout(session) {
+  const url = new URL(session.iframe_url)
+  url.searchParams.set('session_token', session.session_token)
+  window.open(url.toString(), '_blank')
+}
+
+function makeCheckoutUrl(session) {
+  const url = new URL(session.iframe_url)
+  url.searchParams.set('session_token', session.session_token)
+  return url.toString()
+}
+
+function startPoll(sessionId, done) {
+  clearInterval(pollTimer)
+  pollTimer = setInterval(async () => {
+    try {
+      const r = await fetch(A+'/api/session/'+sessionId+'/result')
+      const d = await r.json()
+      if (!r.ok || d.status === 'failed') { clearInterval(pollTimer); done(null, d); return }
+      if (d.status === 'completed' || d.status === 'awaiting_result') { clearInterval(pollTimer); done(d); return }
+    } catch {}
+  }, 3000)
+}
+
+// ── Cards ──
+async function loadCards(){try{
+  const r=await fetch(A+'/api/cards'); const d=await r.json()
+  if(!Array.isArray(d)) throw new Error(d.error||'Failed')
+  const el=$('card-list')
+  if(!d.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No saved cards.</p>'; return}
+  el.innerHTML=d.map(c=>`<div class=row><div class=ri><div class=l>${(c.card_brand||'visa').toUpperCase()} •••• ${c.card_last4}</div><div class=d>Exp ${c.card_exp_month||'?'}/${c.card_exp_year||'?'}${c.is_default?' · Default':''}</div></div><span class=badge>${c.status}</span></div>`).join('')
+}catch(e){$('card-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
+
+$('card-refresh').addEventListener('click',loadCards)
+
+// Add card — opens a new tab
+let addSession = null
+$('card-add').addEventListener('click',async()=>{
+  h('cards-view'); s('card-add-view')
+  $('card-add-status').className='st b'; $('card-add-status').textContent='Creating session...'
+  try{
+    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    const d=await r.json()
+    if(!d.session_id) throw new Error(d.error||'Failed')
+    addSession=d
+    const link=makeCheckoutUrl(d)
+    const popup=window.open(link, 'pravaCard', 'width=500,height=750,scrollbars=yes,resizable=yes')
+    if(!popup){$('card-add-status').className='st y';$('card-add-status').innerHTML='Popup blocked. <a href="'+link+'" target="_blank">Click here</a>.';return}
+    $('card-add-status').className='st g'
+    $('card-add-status').innerHTML='Enter test card: <b>4622 9431 2313 7789</b> · CVV <b>757</b> · Exp <b>12/27</b>. OTP: <b>456789</b> if asked.'
+  }catch(e){$('card-add-status').className='st r';$('card-add-status').textContent='Error: '+e.message}
+})
+
+$('card-cancel-add').addEventListener('click',()=>{h('card-add-view');s('cards-view');addSession=null})
+
+// ── Mandates ──
+async function loadMandates(){try{
+  const r=await fetch(A+'/api/mandates'); const d=await r.json()
+  if(!Array.isArray(d)) throw new Error(d.error||'Failed')
+  const el=$('mandate-list')
+  if(!d.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No mandates.</p>'; return}
+  el.innerHTML=d.map(m=>`<div class=row>
+    <div class=ri><div class=l>${m.merchantName||'Test Mart'} — $${m.approvedAmount}/ch</div>
+    <div class=d>${m.recurringFrequency} · ${m.remaining?'$'+m.remaining+' left':'Consumed'} · ${m.status}</div></div>
+    ${m.status==='active'?`<button class="btn btn-p btn-sm ch-btn" data-m="${m.id}">Charge $10</button>`:''}
+  </div>`).join('')
+  el.querySelectorAll('.ch-btn').forEach(b=>b.addEventListener('click',()=>doCharge(b.dataset.m)))
+}catch(e){$('mandate-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
+
+let mSetupSession=null
+$('mandate-new').addEventListener('click',async()=>{
+  h('mandates-view'); s('mandate-setup-view')
+  $('m-setup-status').className='st b'; $('m-setup-status').textContent='Creating session...'
+  try{
+    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    const d=await r.json()
+    if(!d.session_id) throw new Error(d.error||'Failed')
+    mSetupSession=d
+    const link=makeCheckoutUrl(d)
+    const popup=window.open(link, 'pravaSetup', 'width=500,height=750,scrollbars=yes,resizable=yes')
+    if(!popup){$('m-setup-status').className='st y';$('m-setup-status').innerHTML='Popup blocked. <a href="'+link+'" target="_blank">Click here</a>.';return}
+    setupPollId = d.session_id
+    startPoll(d.session_id, (ok) => {
+      if (ok) {
+        $('m-setup-status').className='st g'
+        $('m-setup-status').innerHTML='Approved! Mandate activated.'
+        setTimeout(()=>{h('mandate-setup-view');s('mandates-view');loadMandates()},1500)
+      }
+    })
+    $('m-setup-status').className='st g'
+    $('m-setup-status').innerHTML='Popup opened. Approve with your screen PIN/password when prompted.'
+  }catch(e){$('m-setup-status').className='st r';$('m-setup-status').textContent='Error: '+e.message}
+})
+
+$('m-cancel').addEventListener('click',()=>{h('mandate-setup-view');s('mandates-view');mSetupSession=null;clearInterval(pollTimer)})
+
+
+
+async function doCharge(m){
+  h('charge-actions'); h('charge-report'); $('charge-report').className='st h'
+  s('charge-view')
+  $('charge-mono').textContent='Charging...'; chargeMdt=m; chargeTxn=null
+  try{
+    const r=await fetch(A+'/api/mandate/'+m+'/charge',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({amount:'10.00'})})
+    const d=await r.json()
+    if(!r.ok) throw new Error(d.error||'Failed')
+    chargeTxn=d.transactionId
+    if(d.credentials){const c=d.credentials
+      $('charge-mono').innerHTML='Token: '+c.token+'<br>CVV: '+c.dynamicCvv+'<br>Expiry: '+c.expiryMonth+'/'+c.expiryYear+'<br>Txn: '+d.transactionId
+      s('charge-actions')
+    }else $('charge-mono').textContent=JSON.stringify(d,null,2)
+  }catch(e){$('charge-mono').textContent='Error: '+e.message}
+}
+
+async function repCharge(st){
+  if(!chargeMdt||!chargeTxn)return
+  try{
+    const r=await fetch(A+'/api/mandate/'+chargeMdt+'/charges/'+chargeTxn+'/report',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:st,amount:'10.00'})})
+    const d=await r.json()
+    const el=$('charge-report');el.classList.remove('h')
+    if(!r.ok){el.className='st r mt';el.textContent=d.error||'Failed';return}
+    el.className='st g mt';el.innerHTML='Settled: <b>'+d.status+'</b> · Visa: '+d.visaConfirmation+' · Mandate: '+d.mandateStatus
+  }catch(e){$('charge-report').className='st r mt'; $('charge-report').textContent=e.message}
+}
+
+$('charge-app').addEventListener('click',()=>repCharge('APPROVED'))
+$('charge-dec').addEventListener('click',()=>repCharge('DECLINED'))
+$('mandate-refresh').addEventListener('click',loadMandates)
+
+// ── Agent ──
+async function checkAgent(){try{
+  const r=await fetch(A+'/api/agent/status'); const d=await r.json()
+  const el=$('agent-st')
+  if(d.status==='active'){el.className='st g';el.innerHTML='Agent: <b>'+d.name+'</b> · '+d.agentId; s('agent-unlink-btn')}
+  else if(d.status==='pending'){el.className='st y';el.innerHTML='Pending approval. <a href="#" id="agent-open-link">'+d.raw+'</a>'}
+  else{el.className='st b';el.textContent=d.status||d.error||'No agent'}
+}catch(e){$('agent-st').className='st r';$('agent-st').textContent='Error: '+e.message}}
+$('agent-check').addEventListener('click',checkAgent)
+
+// Agent link flow
+$('agent-link-btn').addEventListener('click',()=>{
+  s('agent-link-view'); h('agent-url'); h('agent-poll-btn'); $('agent-poll-st').className='st h'
+  $('agent-poll-st').textContent=''; $('agent-gen').textContent='Generate Link'
+  $('agent-url').innerHTML=''
+})
+
+$('agent-gen').addEventListener('click',async()=>{
+  const name=$('agent-name').value||'wallet-agent'
+  $('agent-gen').textContent='Generating...'; $('agent-gen').disabled=true
+  try{
+    const r=await fetch(A+'/api/agent/link',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})
+    const d=await r.json()
+    if(d.url){
+      $('agent-url').classList.remove('h')
+      $('agent-url').innerHTML='Open <a href="'+d.url+'" target="_blank" id="agent-url-link">'+d.url+'</a><br>Approve in browser, then click "Check Approval".'
+      s('agent-poll-btn'); $('agent-poll-btn').textContent='Check Approval'
+    } else { $('agent-url').classList.remove('h'); $('agent-url').textContent=JSON.stringify(d) }
+  }catch(e){$('agent-url').classList.remove('h');$('agent-url').textContent='Error: '+e.message}
+  $('agent-gen').textContent='Generate Link'; $('agent-gen').disabled=false
+})
+
+$('agent-poll-btn').addEventListener('click',async()=>{
+  $('agent-poll-btn').textContent='Checking...'; $('agent-poll-btn').disabled=true
+  try{
+    const r=await fetch(A+'/api/agent/poll',{method:'POST'}); const d=await r.json()
+    const el=$('agent-poll-st'); el.classList.remove('h')
+    if(d.agentId){el.className='st g';el.innerHTML='Linked! Agent ID: '+d.agentId; checkAgent(); h('agent-poll-btn')}
+    else{el.className='st y';el.textContent='Still pending — approve in browser and try again.'}
+  }catch(e){$('agent-poll-st').className='st r';$('agent-poll-st').textContent=e.message}
+  $('agent-poll-btn').textContent='Check Approval'; $('agent-poll-btn').disabled=false
+})
+
+$('agent-unlink-btn').addEventListener('click',async()=>{
+  if(!confirm('Unlink agent?'))return
+  await fetch(A+'/api/agent/unlink',{method:'POST'}); checkAgent(); h('agent-unlink-btn')
+})
+
+$('agent-cancel').addEventListener('click',()=>{h('agent-link-view');checkAgent()})
+
+// ── UCP ──
+$('ucp-go').addEventListener('click',async()=>{
+  const q=$('ucp-q').value.trim(); if(!q)return
+  const el=$('ucp-res'); el.innerHTML='<p style=font-size:13px;color:#6e6e73>Searching... (may take 30s)</p>'
+  try{
+    const r=await fetch(A+'/api/ucp/search?q='+encodeURIComponent(q)+'&limit=8')
+    const d=await r.json()
+    if(d.error) throw new Error(d.error)
+    const res=d.results||[]
+    if(!res.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No results.</p>';return}
+    el.innerHTML=res.map((p,i)=>`<div class=row>
+      <div style="width:28px;height:28px;background:#e8e8ed;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;flex-shrink:0">${i+1}</div>
+      <div class=ri><div class=l>${p.title}</div><div class=d>$${p.price_estimate?.amount||'?'} ${p.price_estimate?.currency||'USD'} · ${p.merchant}</div></div>
+    </div>`).join('')
+  }catch(e){el.innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}
+})
+
+// Init
+loadCards(); loadMandates(); checkAgent()
+</script>
+</body>
+</html>
