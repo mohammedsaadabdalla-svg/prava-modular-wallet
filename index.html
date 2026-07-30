@@ -54,6 +54,7 @@ a{color:#0071e3}
   <button class="tab" data-tab="mandates">Mandates</button>
   <button class="tab" data-tab="agent">Agent</button>
   <button class="tab" data-tab="ucp">UCP Search</button>
+  <button class="tab" data-tab="tests">Tests</button>
 </div>
 
 <!-- Cards -->
@@ -145,6 +146,47 @@ a{color:#0071e3}
       <button class="btn btn-p" id="ucp-go">Search</button>
     </div>
     <div id="ucp-res"></div>
+  </div>
+</div>
+
+<!-- Tests -->
+<div class="tc" id="tc-tests">
+  <div class="box">
+    <h3>Live Test Pages</h3>
+    <p style="font-size:13px;color:#6e6e73;margin-bottom:12px;line-height:1.5">
+      Manual QA pages for each feature. Run steps, record PASS/FAIL, and export results.
+    </p>
+    <div class="row" onclick="window.open('/test-harness/core/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">Core</div><div class="d">API connectivity, health check, request/response shapes</div></div>
+      <span class="badge">6 steps</span>
+    </div>
+    <div class="row" onclick="window.open('/test-harness/card-enrollment/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">Card Enrollment</div><div class="d">Enroll, list, delete — includes passkey approval step</div></div>
+      <span class="badge">6 steps</span>
+    </div>
+    <div class="row" onclick="window.open('/test-harness/mandate/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">Mandates</div><div class="d">Setup, approve, charge, report, lifecycle — includes passkey</div></div>
+      <span class="badge">6 steps</span>
+    </div>
+    <div class="row" onclick="window.open('/test-harness/agent/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">Agent</div><div class="d">Link, poll, status, unlink — includes browser approval</div></div>
+      <span class="badge">6 steps</span>
+    </div>
+    <div class="row" onclick="window.open('/test-harness/ucp/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">UCP Shopping</div><div class="d">Search, product details, addresses</div></div>
+      <span class="badge">5 steps</span>
+    </div>
+    <div class="row" onclick="window.open('/test-harness/server/live/index.html','_blank')" style="cursor:pointer">
+      <div class="ri"><div class="l">Server Routes</div><div class="d">All 19 HTTP endpoints grouped by feature</div></div>
+      <span class="badge">19 routes</span>
+    </div>
+  </div>
+  <div class="box">
+    <h3>Automated Tests</h3>
+    <p style="font-size:13px;color:#6e6e73;line-height:1.5">
+      64 automated integration tests against the live sandbox.<br>
+      Run: <code style="background:#f5f5f7;padding:2px 6px;border-radius:4px">PRAVA_SANDBOX_TESTS=1 npx vitest run</code>
+    </p>
   </div>
 </div>
 </div>
