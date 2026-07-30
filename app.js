@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ok, fail } from './index.js'
-import { listCards, deleteCard } from './card-enrollment.js'
+import { listCards, deleteCard, enrollCard } from './card-enrollment.js'
 import { createMandateSetup, getSessionResult, chargeMandate, reportCharge, listMandates, getMandate, cancelMandate, pauseMandate, resumeMandate } from './mandate.js'
 import { getStatus, linkAgent, pollLink, unlink } from './agent.js'
 import { searchProducts, getProduct, quoteVariant, listAddresses } from './ucp.js'
@@ -44,6 +44,10 @@ async function handle(req, res) {
   // ── Cards ──
   if (pathname === '/api/cards' && method === 'GET') {
     const r = await listCards()
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/cards/enroll' && method === 'POST') {
+    const r = await enrollCard()
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   if (pathname === '/api/cards/delete' && method === 'POST') {

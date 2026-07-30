@@ -206,7 +206,7 @@ $('card-add').addEventListener('click',async()=>{
   h('cards-view'); s('card-add-view')
   $('card-add-status').className='st b'; $('card-add-status').textContent='Creating session...'
   try{
-    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    const r=await fetch(A+'/api/cards/enroll',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
     const d=await r.json()
     if(!d.session_id) throw new Error(d.error||'Failed')
     addSession=d
