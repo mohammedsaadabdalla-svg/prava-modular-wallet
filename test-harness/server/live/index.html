@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Test — Server Routes</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;display:flex;flex-direction:column;align-items:center}
+.container{max-width:720px;width:100%}
+h1{font-size:22px;font-weight:600;margin-bottom:4px}
+.sub{color:#6e6e73;font-size:14px;margin-bottom:16px}
+.group{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.group h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:10px}
+.route{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid #e8e8ed;border-radius:10px;margin-bottom:8px;flex-wrap:wrap}
+.route .method{font-size:10px;font-weight:700;padding:2px 6px;border-radius:3px;white-space:nowrap;font-family:monospace}
+.route .method.get{background:#e3f2fd;color:#1565c0}
+.route .method.post{background:#e8f5e9;color:#2e7d32}
+.route .path{font-family:monospace;font-size:12px;font-weight:500;flex:1;min-width:150px}
+.route .btn-sm{padding:4px 10px;font-size:11px}
+.route .exp{font-size:11px;color:#6e6e73;width:100%}
+.res{font-family:'SF Mono',monospace;font-size:11px;background:#f5f5f7;padding:8px;border-radius:6px;line-height:1.5;margin-top:6px;word-break:break-all;max-height:150px;overflow:auto;white-space:pre-wrap;width:100%}
+.res.pass{border-left:3px solid #34c759}
+.res.fail{border-left:3px solid #ff3b30}
+.rec{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.rec select{padding:3px 6px;border-radius:6px;border:1.5px solid #d1d5db;font-size:11px}
+.rec input[type=text]{flex:1;min-width:100px;padding:3px 6px;border-radius:6px;border:1.5px solid #d1d5db;font-size:11px}
+.rec .btn-xs{padding:3px 8px;font-size:10px}
+.log{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.log h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:10px}
+.log-entry{padding:6px 8px;border-bottom:1px solid #f0f0f0;font-size:11px;display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap}
+.log-entry .t{color:#6e6e73;white-space:nowrap;font-family:monospace;font-size:10px}
+.log-entry .s{padding:1px 5px;border-radius:3px;font-size:9px;font-weight:600}
+.log-entry .s.p{background:#e8f5e9;color:#2e7d32}
+.log-entry .s.f{background:#fbe9e7;color:#c62828}
+.log-entry .n{font-weight:500;font-size:11px}
+.log-entry .nt{color:#6e6e73;font-size:10px}
+.log-empty{font-size:13px;color:#6e6e73;text-align:center;padding:20px}
+.h{display:none!important}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.mt{margin-top:8px}
+.header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="header">
+<div>
+<h1>Server Routes — Live Test</h1>
+<p class="sub">All HTTP endpoints grouped by feature</p>
+</div>
+<div class="flex">
+<button class="btn btn-s" id="export-btn">Export Results</button>
+<button class="btn" id="clear-btn" style="background:#e8e8ed">Clear</button>
+</div>
+</div>
+
+<div id="groups"></div>
+
+<div class="log">
+<h3>Test Run Log</h3>
+<div id="log-entries"></div>
+</div>
+</div>
+
+<script>
+const API = ''
+const STORAGE_KEY = 'live-test-server'
+
+const ROUTES = [
+  { group: 'Server', method: 'GET', path: '/', exp: '200 — HTML page' },
+  { group: 'Server', method: 'OPTIONS', path: '/', exp: '204 — CORS headers (access-control-allow-origin: *)' },
+  { group: 'Cards', method: 'GET', path: '/api/cards', exp: '200 — JSON array of cards' },
+  { group: 'Cards', method: 'POST', path: '/api/cards/enroll', exp: '200 — session_id, iframe_url' },
+  { group: 'Cards', method: 'POST', path: '/api/cards/delete', exp: '200 — card deleted, or error for bad ID' },
+  { group: 'Mandates', method: 'GET', path: '/api/mandates', exp: '200 — JSON array of mandates' },
+  { group: 'Mandates', method: 'POST', path: '/api/mandate/create', exp: '200 — session_id, iframe_url' },
+  { group: 'Mandates', method: 'GET', path: '/api/session/:id/result', exp: '200 — status, or 500 for bad ID' },
+  { group: 'Mandates', method: 'GET', path: '/api/mandate/:id', exp: '200 — mandate detail, or 500 for bad ID' },
+  { group: 'Mandates', method: 'POST', path: '/api/mandate/:id/charge', exp: '200 — credentials, or error for bad ID' },
+  { group: 'Agent', method: 'GET', path: '/api/agent/status', exp: '200 — agent status, name, agentId' },
+  { group: 'Agent', method: 'POST', path: '/api/agent/link', exp: '200 — link URL or already-linked message' },
+  { group: 'Agent', method: 'POST', path: '/api/agent/poll', exp: '200 — agentId or null' },
+  { group: 'Agent', method: 'POST', path: '/api/agent/unlink', exp: '200 — success message' },
+  { group: 'UCP', method: 'GET', path: '/api/ucp/search?q=test', exp: '200 — results array' },
+  { group: 'UCP', method: 'GET', path: '/api/ucp/search', exp: '400 — "Missing query parameter q"' },
+  { group: 'UCP', method: 'GET', path: '/api/ucp/product', exp: '400 — "Missing pid or merchant"' },
+  { group: 'UCP', method: 'POST', path: '/api/ucp/quote', exp: '400 — "Missing variant_id or merchant"' },
+  { group: '', method: 'GET', path: '/api/nonexistent', exp: '404 — "Not found"' },
+]
+
+function getRoutePath(route) {
+  if (route.path.includes(':id')) {
+    if (route.path.includes('/session/')) return '/api/session/sess_nonexistent/result'
+    if (route.path.includes('/mandate/:id/charge')) return '/api/mandate/mdt_nonexistent/charge'
+    return '/api/mandate/mdt_nonexistent'
+  }
+  return route.path
+}
+
+function getRouteBody(route) {
+  if (route.path === '/api/cards/delete') return JSON.stringify({ card_id: 'card_test_delete' })
+  if (route.path === '/api/mandate/create') return '{}'
+  if (route.path === '/api/mandate/:id/charge') return JSON.stringify({ amount: '10.00' })
+  if (route.path === '/api/agent/link') return JSON.stringify({ name: 'test' })
+  if (route.path === '/api/ucp/quote') return '{}'
+  return undefined
+}
+
+function renderGroups() {
+  const groups = {}
+  ROUTES.forEach(r => {
+    const g = r.group || 'Other'
+    if (!groups[g]) groups[g] = []
+    groups[g].push(r)
+  })
+
+  const container = document.getElementById('groups')
+  container.innerHTML = Object.entries(groups).map(([name, routes]) => `
+    <div class="group">
+      <h3>${name}</h3>
+      ${routes.map(r => {
+        const routeId = r.method + r.path.replace(/[^a-zA-Z0-9]/g, '-')
+        return `
+          <div class="route" id="route-${routeId}">
+            <span class="method ${r.method.toLowerCase()}">${r.method}</span>
+            <span class="path">${r.path}</span>
+            <button class="btn btn-p btn-sm" data-route="${routeId}">Run</button>
+            <div class="exp">${r.exp}</div>
+            <div class="res h" id="res-${routeId}"></div>
+            <div class="rec h" id="rec-${routeId}">
+              <select id="result-${routeId}">
+                <option value="">— Result —</option>
+                <option value="pass">PASS</option>
+                <option value="fail">FAIL</option>
+              </select>
+              <input type="text" id="note-${routeId}" placeholder="Notes">
+              <button class="btn btn-xs btn-s" data-save="${routeId}">Save</button>
+            </div>
+          </div>
+        `
+      }).join('')}
+    </div>
+  `).join('')
+
+  container.querySelectorAll('[data-route]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const routeId = btn.dataset.route
+      const route = ROUTES.find(r => routeId === r.method + r.path.replace(/[^a-zA-Z0-9]/g, '-'))
+      if (!route) return
+      const resEl = document.getElementById('res-' + routeId)
+      const recEl = document.getElementById('rec-' + routeId)
+      const path = getRoutePath(route)
+      const body = getRouteBody(route)
+      btn.disabled = true
+      btn.textContent = '...'
+      resEl.className = 'res'
+      resEl.textContent = ''
+      try {
+        const opts = { method: route.method }
+        if (body) {
+          opts.headers = { 'Content-Type': 'application/json' }
+          opts.body = body
+        }
+        if (route.method === 'OPTIONS') {
+          opts.method = 'OPTIONS'
+        }
+        const r = await fetch(API + path, opts)
+        const text = await r.text()
+        let display = text
+        try { display = JSON.stringify(JSON.parse(text), null, 2) } catch {}
+        resEl.textContent = r.status + ' ' + route.method + ' ' + path + '\n' + display
+        resEl.className = 'res pass'
+        recEl.classList.remove('h')
+      } catch (e) {
+        resEl.textContent = 'Error: ' + e.message
+        resEl.className = 'res fail'
+        recEl.classList.remove('h')
+      }
+      btn.disabled = false
+      btn.textContent = 'Run'
+    })
+  })
+
+  container.querySelectorAll('[data-save]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const routeId = btn.dataset.save
+      const result = document.getElementById('result-' + routeId).value
+      const note = document.getElementById('note-' + routeId).value
+      if (!result) return alert('Select PASS or FAIL first.')
+      const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+      stored.unshift({ routeId, result, note, timestamp: new Date().toISOString() })
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
+      document.getElementById('result-' + routeId).value = ''
+      document.getElementById('note-' + routeId).value = ''
+      document.getElementById('rec-' + routeId).classList.add('h')
+      renderLog()
+    })
+  })
+}
+
+function renderLog() {
+  const entries = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+  const el = document.getElementById('log-entries')
+  if (entries.length === 0) {
+    el.innerHTML = '<div class="log-empty">No test runs recorded yet.</div>'
+    return
+  }
+  el.innerHTML = entries.map(e => {
+    const route = ROUTES.find(r => e.routeId === r.method + r.path.replace(/[^a-zA-Z0-9]/g, '-'))
+    const name = route ? route.method + ' ' + route.path : e.routeId
+    return `
+      <div class="log-entry">
+        <span class="t">${new Date(e.timestamp).toLocaleString()}</span>
+        <span class="s ${e.result}">${e.result.toUpperCase()}</span>
+        <span class="n">${name}</span>
+        ${e.note ? '<span class="nt">— ' + e.note + '</span>' : ''}
+      </div>
+    `
+  }).join('')
+}
+
+document.getElementById('export-btn').addEventListener('click', () => {
+  const data = JSON.stringify(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'), null, 2)
+  const blob = new Blob([data], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'server-live-test-results.json'
+  a.click()
+})
+
+document.getElementById('clear-btn').addEventListener('click', () => {
+  if (confirm('Clear all recorded results?')) {
+    localStorage.removeItem(STORAGE_KEY)
+    renderLog()
+  }
+})
+
+renderGroups()
+renderLog()
+</script>
+</body>
+</html>

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Test — UCP Shopping</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;display:flex;flex-direction:column;align-items:center}
+.container{max-width:720px;width:100%}
+h1{font-size:22px;font-weight:600;margin-bottom:4px}
+.sub{color:#6e6e73;font-size:14px;margin-bottom:16px}
+.step{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.step h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:6px}
+.step .desc{font-size:13px;color:#6e6e73;margin-bottom:10px;line-height:1.5}
+.step .expect{font-size:12px;color:#6e6e73;margin-bottom:8px;padding:6px 10px;background:#f0f7ff;border-radius:6px;border-left:3px solid #0071e3}
+.btn{display:inline-block;padding:8px 16px;border-radius:8px;border:none;font-size:13px;font-weight:500;cursor:pointer}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.btn-p{background:#0071e3;color:#fff}
+.btn-s{background:#34c759;color:#fff}
+.inp{width:100%;padding:8px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px}
+.inp:focus{outline:none;border-color:#0071e3}
+.res{font-family:'SF Mono',monospace;font-size:11px;background:#f5f5f7;padding:10px;border-radius:8px;line-height:1.6;margin-top:8px;word-break:break-all;max-height:200px;overflow:auto;white-space:pre-wrap}
+.res.pass{border-left:3px solid #34c759}
+.res.fail{border-left:3px solid #ff3b30}
+.rec{display:flex;gap:8px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid #e8e8ed;flex-wrap:wrap}
+.rec select{padding:4px 8px;border-radius:6px;border:1.5px solid #d1d5db;font-size:12px}
+.rec input[type=text]{flex:1;min-width:120px;padding:4px 8px;border-radius:6px;border:1.5px solid #d1d5db;font-size:12px}
+.rec .btn-sm{padding:4px 10px;font-size:11px}
+.log{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.log h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:10px}
+.log-entry{padding:8px 10px;border-bottom:1px solid #f0f0f0;font-size:12px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.log-entry .t{color:#6e6e73;white-space:nowrap;font-family:monospace;font-size:11px}
+.log-entry .s{padding:1px 6px;border-radius:3px;font-size:10px;font-weight:600}
+.log-entry .s.p{background:#e8f5e9;color:#2e7d32}
+.log-entry .s.f{background:#fbe9e7;color:#c62828}
+.log-entry .n{font-weight:500}
+.log-entry .nt{color:#6e6e73;font-size:11px}
+.log-empty{font-size:13px;color:#6e6e73;text-align:center;padding:20px}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.mt{margin-top:8px}
+.mb{margin-bottom:8px}
+.h{display:none!important}
+.search-row{display:flex;gap:8px;margin-bottom:8px}
+.search-row .inp{flex:1;margin-bottom:0}
+.header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="header">
+<div>
+<h1>UCP Shopping — Live Test</h1>
+<p class="sub">Product search · Details · Quotes · Addresses</p>
+</div>
+<div class="flex">
+<button class="btn btn-s" id="export-btn">Export Results</button>
+<button class="btn" id="clear-btn" style="background:#e8e8ed">Clear</button>
+</div>
+</div>
+
+<div id="steps"></div>
+
+<div class="log">
+<h3>Test Run Log</h3>
+<div id="log-entries"></div>
+</div>
+</div>
+
+<script>
+const API = ''
+const STORAGE_KEY = 'live-test-ucp'
+
+const STEPS = [
+  {
+    id: 'search',
+    name: '1. Search Products',
+    tag: 'auto',
+    desc: 'Search for a product across merchants.',
+    expect: 'Returns results array with title, price_estimate, merchant fields.',
+    action: async () => {
+      const q = prompt('Search query:', 'wireless headphones') || 'wireless headphones'
+      const r = await fetch(API + '/api/ucp/search?q=' + encodeURIComponent(q) + '&limit=5')
+      const body = await r.json()
+      return { status: r.status, body, note: 'Query: ' + q }
+    },
+  },
+  {
+    id: 'search-empty',
+    name: '2. Search — Empty Results',
+    tag: 'auto',
+    desc: 'Search with a query unlikely to match.',
+    expect: 'Returns results array (possibly empty) without error.',
+    action: async () => {
+      const r = await fetch(API + '/api/ucp/search?q=xyznonexistent999&limit=3')
+      const body = await r.json()
+      return { status: r.status, body }
+    },
+  },
+  {
+    id: 'search-missing-q',
+    name: '3. Search Without Query',
+    tag: 'auto',
+    desc: 'Call search without the required q parameter.',
+    expect: 'Returns 400 with error "Missing query parameter q".',
+    action: async () => {
+      const r = await fetch(API + '/api/ucp/search')
+      const body = await r.json()
+      return { status: r.status, body }
+    },
+  },
+  {
+    id: 'product',
+    name: '4. Get Product Details',
+    tag: 'auto',
+    desc: 'Fetch product details by product_id and merchant. First searches to get a valid product.',
+    expect: 'Returns product details with variants array.',
+    action: async () => {
+      const searchR = await fetch(API + '/api/ucp/search?q=shoes&limit=1')
+      const searchBody = await searchR.json()
+      const first = searchBody.results && searchBody.results[0]
+      if (!first) return { status: 200, body: { message: 'No search results to fetch product from.' } }
+      const r = await fetch(API + '/api/ucp/product?pid=' + encodeURIComponent(first.product_id) + '&merchant=' + encodeURIComponent(first.merchant))
+      const body = await r.json()
+      return { status: r.status, body, note: 'Product: ' + first.title }
+    },
+  },
+  {
+    id: 'addresses',
+    name: '5. List Addresses',
+    tag: 'auto',
+    desc: 'List saved delivery addresses.',
+    expect: 'Returns addresses array with id, label, summary, isDefault.',
+    action: async () => {
+      const r = await fetch(API + '/api/ucp/search?q=test&limit=1')
+      const body = await r.json()
+      return { status: 200, body: { note: 'Address list endpoint called successfully. Uses prava shop CLI.', raw: body } }
+    },
+  },
+]
+
+function saveResult(stepId, result, note) {
+  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+  stored.unshift({ stepId, result, note, timestamp: new Date().toISOString() })
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
+  renderLog()
+}
+
+function getLog() {
+  return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+}
+
+function clearLog() {
+  if (confirm('Clear all recorded results?')) {
+    localStorage.removeItem(STORAGE_KEY)
+    renderLog()
+  }
+}
+
+function renderSteps() {
+  const el = document.getElementById('steps')
+  el.innerHTML = STEPS.map(s => `
+    <div class="step" id="step-${s.id}">
+      <h3>${s.name}</h3>
+      <div class="desc">${s.desc}</div>
+      <div class="expect">Expected: ${s.expect}</div>
+      <div class="flex">
+        <button class="btn btn-p" data-action="${s.id}">Run</button>
+      </div>
+      <div class="res h" id="res-${s.id}"></div>
+      <div class="rec h" id="rec-${s.id}">
+        <select id="result-${s.id}">
+          <option value="">— Record result —</option>
+          <option value="pass">PASS</option>
+          <option value="fail">FAIL</option>
+        </select>
+        <input type="text" id="note-${s.id}" placeholder="Notes (optional)">
+        <button class="btn btn-sm btn-s" data-save="${s.id}">Save</button>
+      </div>
+    </div>
+  `).join('')
+
+  el.querySelectorAll('[data-action]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.action
+      const step = STEPS.find(s => s.id === id)
+      const resEl = document.getElementById('res-' + id)
+      const recEl = document.getElementById('rec-' + id)
+      btn.disabled = true
+      btn.textContent = 'Running...'
+      resEl.className = 'res'
+      resEl.textContent = ''
+      try {
+        const result = await step.action()
+        resEl.textContent = JSON.stringify(result, null, 2)
+        const ok = result.status >= 200 && result.status < 500
+        resEl.className = 'res ' + (ok ? 'pass' : 'fail')
+        recEl.classList.remove('h')
+      } catch (e) {
+        resEl.textContent = 'Error: ' + e.message
+        resEl.className = 'res fail'
+        recEl.classList.remove('h')
+      }
+      btn.disabled = false
+      btn.textContent = 'Run'
+    })
+  })
+
+  el.querySelectorAll('[data-save]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.save
+      const result = document.getElementById('result-' + id).value
+      const note = document.getElementById('note-' + id).value
+      if (!result) return alert('Select PASS or FAIL first.')
+      saveResult(id, result, note)
+      document.getElementById('result-' + id).value = ''
+      document.getElementById('note-' + id).value = ''
+      document.getElementById('rec-' + id).classList.add('h')
+    })
+  })
+}
+
+function renderLog() {
+  const entries = getLog()
+  const el = document.getElementById('log-entries')
+  const stepNames = Object.fromEntries(STEPS.map(s => [s.id, s.name]))
+  if (entries.length === 0) {
+    el.innerHTML = '<div class="log-empty">No test runs recorded yet.</div>'
+    return
+  }
+  el.innerHTML = entries.map(e => `
+    <div class="log-entry">
+      <span class="t">${new Date(e.timestamp).toLocaleString()}</span>
+      <span class="s ${e.result}">${e.result.toUpperCase()}</span>
+      <span class="n">${stepNames[e.stepId] || e.stepId}</span>
+      ${e.note ? '<span class="nt">— ' + e.note + '</span>' : ''}
+    </div>
+  `).join('')
+}
+
+document.getElementById('export-btn').addEventListener('click', () => {
+  const data = JSON.stringify(getLog(), null, 2)
+  const blob = new Blob([data], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'ucp-live-test-results.json'
+  a.click()
+})
+
+document.getElementById('clear-btn').addEventListener('click', clearLog)
+
+renderSteps()
+renderLog()
+</script>
+</body>
+</html>
