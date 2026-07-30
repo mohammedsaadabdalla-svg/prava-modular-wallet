@@ -7,6 +7,7 @@ import { listCards, deleteCard, enrollCard } from './card-enrollment.js'
 import { createMandateSetup, getSessionResult, chargeMandate, reportCharge, listMandates, getMandate, cancelMandate, pauseMandate, resumeMandate } from './mandate.js'
 import { getStatus, linkAgent, pollLink, unlink } from './agent.js'
 import { searchProducts, getProduct, quoteVariant, listAddresses } from './ucp.js'
+import * as shopifyUcp from './shopify-ucp.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HTML_PATH = path.resolve(__dirname, 'index.html')
@@ -142,7 +143,7 @@ async function handle(req, res) {
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
 
-  // ── UCP ──
+  // ── UCP (via Prava) ──
   if (pathname === '/api/ucp/search' && method === 'GET') {
     const q = url.searchParams.get('q')
     const limit = url.searchParams.get('limit') || 10
@@ -162,6 +163,25 @@ async function handle(req, res) {
     const b = await readBody(req)
     if (!b.variant_id || !b.merchant) return fail(res, 400, 'Missing variant_id or merchant')
     const r = quoteVariant(b.variant_id, b.merchant, { quantity: b.quantity || 1 })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  // ── UCP Direct (Shopify Catalog) ──
+  if (pathname === '/api/ucp-direct/search' && method === 'GET') {
+    const q = url.searchParams.get('q')
+    const limit = Number(url.searchParams.get('limit') || 10)
+    const shipsTo = url.searchParams.get('shipsTo') || 'US'
+    const priceMin = url.searchParams.get('priceMin') ? Number(url.searchParams.get('priceMin')) : undefined
+    const priceMax = url.searchParams.get('priceMax') ? Number(url.searchParams.get('priceMax')) : undefined
+    if (!q) return fail(res, 400, 'Missing query parameter q')
+    const r = await shopifyUcp.searchProducts(q, { limit, shipsTo, priceMin, priceMax })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/ucp-direct/product' && method === 'GET') {
+    const pid = url.searchParams.get('pid')
+    const shipsTo = url.searchParams.get('shipsTo') || 'US'
+    if (!pid) return fail(res, 400, 'Missing pid')
+    const r = await shopifyUcp.getProduct(pid, { shipsTo })
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
 

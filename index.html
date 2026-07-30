@@ -54,6 +54,7 @@ a{color:#0071e3}
   <button class="tab" data-tab="mandates">Mandates</button>
   <button class="tab" data-tab="agent">Agent</button>
   <button class="tab" data-tab="ucp">UCP Search</button>
+  <button class="tab" data-tab="ucp-direct">Shopify Direct</button>
   <button class="tab" data-tab="tests">Tests</button>
 </div>
 
@@ -147,6 +148,32 @@ a{color:#0071e3}
       <button class="btn btn-p" id="ucp-go">Search</button>
     </div>
     <div id="ucp-res"></div>
+  </div>
+</div>
+
+<!-- Shopify Direct UCP -->
+<div class="tc" id="tc-ucp-direct">
+  <div class="box">
+    <h3>Shopify Direct Search (UCP)</h3>
+    <div class="flex mb">
+      <input class="inp" id="ucp-d-q" placeholder="Search products..." style="flex:1;margin-bottom:0">
+      <input class="inp" id="ucp-d-price-min" placeholder="Min $" style="width:80px;margin-bottom:0">
+      <input class="inp" id="ucp-d-price-max" placeholder="Max $" style="width:80px;margin-bottom:0">
+      <select class="inp" id="ucp-d-country" style="width:100px;margin-bottom:0">
+        <option value="US">US</option>
+        <option value="SG">SG</option>
+        <option value="HK">HK</option>
+        <option value="CA">CA</option>
+        <option value="GB">GB</option>
+      </select>
+      <button class="btn btn-p" id="ucp-d-go">Search</button>
+    </div>
+    <div id="ucp-d-res"></div>
+  </div>
+  <div class="box h" id="ucp-d-detail-box">
+    <h3>Product Details</h3>
+    <button class="btn btn-o btn-sm" id="ucp-d-back">Back to results</button>
+    <div id="ucp-d-detail"></div>
   </div>
 </div>
 
@@ -406,6 +433,118 @@ $('ucp-go').addEventListener('click',async()=>{
       <div class=ri><div class=l>${p.title}</div><div class=d>$${p.price_estimate?.amount||'?'} ${p.price_estimate?.currency||'USD'} · ${p.merchant}</div></div>
     </div>`).join('')
   }catch(e){el.innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}
+})
+
+// ── Shopify Direct UCP ──
+const ucdRes = $('ucp-d-res')
+const ucdDetail = $('ucp-d-detail')
+const ucdDetailBox = $('ucp-d-detail-box')
+let ucdResults = []
+let udcCursor = null
+
+$('ucp-d-go').addEventListener('click', async () => {
+  const q = $('ucp-d-q').value.trim()
+  if (!q) return
+  const priceMin = $('ucp-d-price-min').value || undefined
+  const priceMax = $('ucp-d-price-max').value || undefined
+  const shipsTo = $('ucp-d-country').value
+  ucdDetailBox.classList.add('h')
+  ucdRes.innerHTML = '<p style=font-size:13px;color:#6e6e73>Searching Shopify catalog...</p>'
+  try {
+    let url = `/api/ucp-direct/search?q=${encodeURIComponent(q)}&limit=10&shipsTo=${shipsTo}`
+    if (priceMin) url += `&priceMin=${priceMin}`
+    if (priceMax) url += `&priceMax=${priceMax}`
+    const r = await fetch(url)
+    const d = await r.json()
+    if (d.error) throw new Error(d.error)
+    ucdResults = d.results || []
+    renderUcpResults(ucdResults, q, shipsTo, priceMin, priceMax)
+  } catch (e) {
+    ucdRes.innerHTML = '<p style=color:#c62828>Error: ' + e.message + '</p>'
+  }
+})
+
+function renderUcpResults(results, q, shipsTo, priceMin, priceMax) {
+  if (!results.length) {
+    ucdRes.innerHTML = '<p style=font-size:13px;color:#6e6e73>No results found.</p>'
+    return
+  }
+  ucdRes.innerHTML = results.map((p, i) => `
+    <div class="row" style="cursor:pointer" data-ucp-id="${p.id}">
+      <div style="width:48px;height:48px;background:#e8e8ed;border-radius:6px;flex-shrink:0;overflow:hidden">
+        ${p.media?.[0]?.url ? `<img src="${p.media[0].url}" style="width:48px;height:48px;object-fit:cover">` : `<div style="width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:18px">📦</div>`}
+      </div>
+      <div class="ri" style="flex:1;min-width:0">
+        <div class="l" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.title}</div>
+        <div class="d">
+          ${p.price_range ? `$${(p.price_range.min.amount/100).toFixed(2)}-${(p.price_range.max.amount/100).toFixed(2)}` : 'N/A'}
+          ${p.rating ? `· ★ ${p.rating.value}/5 (${p.rating.count})` : ''}
+          · ${p.variants?.[0]?.seller || ''}
+        </div>
+      </div>
+    </div>
+  `).join('')
+
+  ucdRes.querySelectorAll('[data-ucp-id]').forEach(el => {
+    el.addEventListener('click', () => loadUcpDetail(el.dataset.ucpId, shipsTo))
+  })
+}
+
+async function loadUcpDetail(pid, shipsTo) {
+  ucdDetailBox.classList.remove('h')
+  ucdDetail.innerHTML = '<p style=font-size:13px;color:#6e6e73>Loading...</p>'
+  try {
+    const r = await fetch(`/api/ucp-direct/product?pid=${encodeURIComponent(pid)}&shipsTo=${shipsTo}`)
+    const d = await r.json()
+    if (d.error) throw new Error(d.error)
+    renderUcpDetail(d)
+  } catch (e) {
+    ucdDetail.innerHTML = '<p style=color:#c62828>Error: ' + e.message + '</p>'
+  }
+}
+
+function renderUcpDetail(p) {
+  let html = ''
+  if (p.media?.[0]?.url) {
+    html += `<div style="text-align:center;margin-bottom:12px"><img src="${p.media[0].url}" style="max-width:100%;max-height:200px;border-radius:8px"></div>`
+  }
+  html += `<div class="mono" style="font-size:14px;font-weight:600;margin-bottom:4px">${p.title}</div>`
+  if (p.rating) {
+    html += `<div style="font-size:13px;color:#6e6e73;margin-bottom:8px">★ ${p.rating.value}/5 (${p.rating.count} reviews)</div>`
+  }
+  if (p.price_range) {
+    const min = (p.price_range.min.amount/100).toFixed(2)
+    const max = (p.price_range.max.amount/100).toFixed(2)
+    html += `<div style="font-size:14px;font-weight:500;margin-bottom:8px">$${min}${min !== max ? ' — $' + max : ''}</div>`
+  }
+
+  if (p.options?.length) {
+    html += '<div style="margin-bottom:8px">'
+    p.options.forEach(o => {
+      html += `<div style="font-size:12px;color:#6e6e73;margin-bottom:4px"><b>${o.name}:</b> ${o.values.map(v => v.label).join(', ')}</div>`
+    })
+    html += '</div>'
+  }
+
+  if (p.variants?.length) {
+    html += '<div style="font-size:12px;font-weight:600;color:#6e6e73;margin-bottom:4px">VARIANTS</div>'
+    p.variants.forEach(v => {
+      html += `<div class="row" style="padding:8px 10px;margin-bottom:4px">
+        <div class="ri"><div class="l">${v.title}</div>
+        <div class="d">$${v.price} · ${v.available ? '<span style=color:#2e7d32>In Stock</span>' : '<span style=color:#c62828>Out of Stock</span>'}${v.seller ? ' · ' + v.seller : ''}</div></div>
+      </div>`
+    })
+  }
+
+  if (p.description) {
+    html += `<div style="font-size:12px;color:#6e6e73;margin-top:8px;line-height:1.6">${p.description.slice(0, 500)}${p.description.length > 500 ? '...' : ''}</div>`
+  }
+
+  ucdDetail.innerHTML = html
+}
+
+$('ucp-d-back').addEventListener('click', () => {
+  ucdDetailBox.classList.add('h')
 })
 
 // Init
