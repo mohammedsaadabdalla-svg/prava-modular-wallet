@@ -10,6 +10,16 @@ import { searchProducts, getProduct, quoteVariant, listAddresses } from './ucp.j
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HTML_PATH = path.resolve(__dirname, 'index.html')
+const TEST_HARNESS_DIR = path.resolve(__dirname, 'test-harness')
+
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+}
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -38,6 +48,22 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/html' })
       res.end(fs.readFileSync(HTML_PATH, 'utf-8'))
     } catch { fail(res, 500, 'HTML not found') }
+    return
+  }
+
+  // Serve test-harness static files
+  if (pathname.startsWith('/test-harness/') && method === 'GET') {
+    const rel = pathname.replace('/test-harness/', '')
+    const filePath = path.resolve(TEST_HARNESS_DIR, rel)
+    if (!filePath.startsWith(TEST_HARNESS_DIR)) return fail(res, 403, 'Forbidden')
+    try {
+      const ext = path.extname(filePath)
+      const contentType = MIME[ext] || 'application/octet-stream'
+      res.writeHead(200, { 'Content-Type': contentType })
+      res.end(fs.readFileSync(filePath))
+    } catch {
+      fail(res, 404, 'Not found')
+    }
     return
   }
 
