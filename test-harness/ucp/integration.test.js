@@ -29,7 +29,7 @@ describe.runIf(process.env.PRAVA_SANDBOX_TESTS)('ucp — live CLI', () => {
       expect(result.data).toHaveProperty('next_cursor')
     })
 
-    it('accepts optional merchant filter', () => {
+    it('accepts optional merchant filter', { timeout: 30000 }, () => {
       const result = ucp.searchProducts('hoodie', { limit: 2, merchant: 'fashionnova.com' })
 
       expect(result.success).toBe(true)

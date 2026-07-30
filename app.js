@@ -134,8 +134,14 @@ async function handle(req, res) {
   fail(res, 404, 'Not found')
 }
 
-const PORT = Number(process.env.PORT || 3100)
-const server = http.createServer(handle)
-server.listen(PORT, () => {
-  console.log(`Modular Wallet running at http://localhost:${PORT}`)
-})
+export function createServer() {
+  return http.createServer(handle)
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const PORT = Number(process.env.PORT || 3100)
+  const server = createServer()
+  server.listen(PORT, () => {
+    console.log(`Modular Wallet running at http://localhost:${PORT}`)
+  })
+}
