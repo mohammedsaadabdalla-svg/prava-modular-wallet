@@ -22,7 +22,7 @@ export async function enrollCard() {
     user_email: cfg.customerEmail,
     total_amount: '0.00',
     currency: 'USD',
-    integration_type: 'full_checkout',
+    integration_type: 'embedding',
     purchase_context: [{
       merchant_details: {
         name: cfg.merchant.name,

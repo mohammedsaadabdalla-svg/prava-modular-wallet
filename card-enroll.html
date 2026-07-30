@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Add Card — Prava</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;display:flex;flex-direction:column;align-items:center}
+.container{max-width:480px;width:100%}
+h1{font-size:20px;font-weight:600;margin-bottom:4px}
+.sub{color:#6e6e73;font-size:14px;margin-bottom:20px}
+.box{background:#fff;border-radius:14px;padding:24px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.info{font-size:13px;color:#6e6e73;padding:12px;background:#fff8e1;border-radius:10px;margin-bottom:16px;line-height:1.6}
+.info b{color:#1d1d1f}
+#card-form{min-height:360px;position:relative}
+#card-form iframe{width:100%;height:360px;border:none}
+.st{display:inline-block;padding:8px 12px;border-radius:8px;font-size:13px;margin-top:8px}
+.st.b{background:#e3f2fd;color:#1565c0}
+.st.g{background:#e8f5e9;color:#2e7d32}
+.st.r{background:#fbe9e7;color:#c62828}
+.st.y{background:#fff8e1;color:#f57f17}
+.h{display:none!important}
+.mono{font-family:'SF Mono',monospace;font-size:12px;background:#f5f5f7;padding:10px;border-radius:8px;line-height:1.6;margin-top:8px;word-break:break-all}
+.flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+a{color:#0071e3;text-decoration:none;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Add Your Card</h1>
+<p class="sub">Securely enroll a card for AI-agent payments.</p>
+
+<div class="info">
+  Test card: <b>4622 9431 2313 7789</b> · CVV <b>757</b> · Exp <b>12/27</b><br>
+  OTP: <b>456789</b> if asked. You'll also be asked to approve with your passkey (screen lock).
+</div>
+
+<div class="box">
+  <div id="card-form">
+    <div class="st b" id="loading-msg">Creating enrollment session...</div>
+  </div>
+  <div id="success" class="h">
+    <div class="st g">Card enrolled successfully!</div>
+    <div id="card-details" class="mono mt"></div>
+  </div>
+  <div id="error-msg" class="st r h"></div>
+</div>
+
+<div class="flex">
+  <a id="back-link" href="/">Back to Wallet</a>
+</div>
+</div>
+
+<script>
+const PUBLISHABLE_KEY = 'pk_test_A9Tt2dKq55t0rFPwz9RdP2FkwfM9R8PpA5ZSb_RD23E'
+
+async function startEnrollment() {
+  try {
+    const res = await fetch('/api/cards/enroll', { method: 'POST' })
+    const session = await res.json()
+    if (!session.session_id) throw new Error(session.error || 'Failed to create session')
+
+    document.getElementById('loading-msg').textContent = 'Loading card form...'
+
+    const iframeUrl = new URL(session.iframe_url)
+    iframeUrl.searchParams.set('session_token', session.session_token)
+    iframeUrl.searchParams.set('origin', window.location.origin)
+
+    const iframe = document.createElement('iframe')
+    iframe.src = iframeUrl.toString()
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox')
+    iframe.setAttribute('allow', 'payment; publickey-credentials-get; publickey-credentials-create')
+
+    const container = document.getElementById('card-form')
+    container.innerHTML = ''
+    container.appendChild(iframe)
+
+    window.addEventListener('message', handleMessage)
+    sessionStorage.setItem('prava-session-token', session.session_token)
+
+    function handleMessage(event) {
+      const iframeOrigin = new URL(session.iframe_url).origin
+      if (!event.origin.startsWith(iframeOrigin)) return
+
+      const msg = event.data
+      if (!msg || msg.type !== 'PRAVA_EVENT') return
+
+      switch (msg.event) {
+        case 'PRAVA_READY':
+          iframe.contentWindow.postMessage({
+            type: 'PRAVA_PARENT',
+            action: 'PRAVA_INIT',
+            payload: { publishableKey: PUBLISHABLE_KEY },
+          }, event.origin)
+          break
+
+        case 'PRAVA_ENROLLMENT_COMPLETE':
+          container.style.display = 'none'
+          document.getElementById('success').classList.remove('h')
+          document.getElementById('card-details').textContent =
+            JSON.stringify(msg.payload, null, 2)
+          window.removeEventListener('message', handleMessage)
+          break
+
+        case 'PRAVA_ERROR':
+          showError(msg.payload?.message || 'Enrollment error')
+          break
+
+        case 'PRAVA_TRANSACTION_COMPLETE':
+          console.log('Transaction complete:', msg.payload)
+          break
+      }
+    }
+  } catch (err) {
+    showError(err.message)
+  }
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-msg')
+  el.textContent = msg
+  el.classList.remove('h')
+  document.getElementById('loading-msg').classList.add('h')
+}
+
+startEnrollment()
+</script>
+</body>
+</html>

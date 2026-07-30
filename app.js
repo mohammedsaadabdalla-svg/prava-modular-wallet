@@ -50,6 +50,14 @@ async function handle(req, res) {
     } catch { fail(res, 500, 'HTML not found') }
     return
   }
+  if (pathname === '/card-enroll' && method === 'GET') {
+    try {
+      const enrollPath = path.resolve(__dirname, 'card-enroll.html')
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(fs.readFileSync(enrollPath, 'utf-8'))
+    } catch { fail(res, 500, 'Page not found') }
+    return
+  }
 
   // Serve test-harness static files
   if (pathname.startsWith('/test-harness/') && method === 'GET') {

@@ -65,6 +65,7 @@ a{color:#0071e3}
     <div class="flex mt">
       <button class="btn btn-p btn-sm" id="card-refresh">Refresh</button>
       <button class="btn btn-s btn-sm" id="card-add">+ Add Card</button>
+      <button class="btn btn-o btn-sm" id="card-add-embed">Embed Add Card</button>
     </div>
   </div>
   <div class="box h" id="card-add-view">
@@ -261,6 +262,7 @@ $('card-add').addEventListener('click',async()=>{
 })
 
 $('card-cancel-add').addEventListener('click',()=>{h('card-add-view');s('cards-view');addSession=null})
+$('card-add-embed').addEventListener('click',()=>{window.open('/card-enroll','_blank','width=500,height=750,scrollbars=yes,resizable=yes')})
 
 // ── Mandates ──
 async function loadMandates(){try{
