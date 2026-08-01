@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prava Full App — Modular Wallet + GIF Commerce Agent</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;display:flex;flex-direction:column;align-items:center}
+.container{max-width:760px;width:100%}
+h1{font-size:22px;font-weight:600}
+.sub{color:#6e6e73;font-size:14px;margin-bottom:16px}
+.tabs{display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:10px 16px;border-radius:10px;border:none;font-size:14px;font-weight:500;cursor:pointer;background:#e8e8ed;color:#6e6e73}
+.tab.active{background:#0071e3;color:#fff}
+.tc{display:none}
+.tc.active{display:block}
+.box{background:#fff;border-radius:14px;padding:18px;box-shadow:0 1px 8px rgba(0,0,0,0.06);margin-bottom:14px}
+.box h3{font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:10px}
+.btn{display:inline-block;padding:10px 16px;border-radius:10px;border:none;font-size:14px;font-weight:500;cursor:pointer;margin:4px}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.btn-p{background:#0071e3;color:#fff}
+.btn-o{background:transparent;color:#0071e3;border:1.5px solid #0071e3}
+.btn-s{background:#34c759;color:#fff}
+.btn-d{background:#ff3b30;color:#fff}
+.btn-sm{padding:6px 12px;font-size:12px}
+.inp{width:100%;padding:10px 14px;border:1.5px solid #d1d5db;border-radius:10px;font-size:14px;margin-bottom:8px}
+.inp:focus{outline:none;border-color:#0071e3}
+.inline{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.inline .inp{width:auto;flex:1;margin-bottom:0}
+.row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #e8e8ed;border-radius:10px;margin-bottom:8px}
+.ri{flex:1}
+.ri .l{font-size:14px;font-weight:500}
+.ri .d{font-size:12px;color:#6e6e73}
+.badge{font-size:11px;padding:2px 8px;border-radius:4px;background:#e8f5e9;color:#2e7d32;white-space:nowrap}
+.mono{font-family:'SF Mono',monospace;font-size:12px;background:#f5f5f7;padding:10px;border-radius:8px;line-height:1.6;margin-top:6px;word-break:break-all}
+.st{display:inline-block;padding:8px 12px;border-radius:8px;font-size:13px;margin:4px 0}
+.st.g{background:#e8f5e9;color:#2e7d32}
+.st.r{background:#fbe9e7;color:#c62828}
+.st.b{background:#e3f2fd;color:#1565c0}
+.st.y{background:#fff8e1;color:#f57f17}
+.h{display:none!important}
+.mt{margin-top:8px}
+.mb{margin-bottom:8px}
+a{color:#0071e3}
+#chat-area{height:340px;overflow-y:auto;background:#fafafa;border:1px solid #e8e8ed;border-radius:10px;padding:12px;font-size:13px;line-height:1.5}
+.msg{padding:8px 10px;border-radius:8px;margin-bottom:8px;white-space:pre-wrap}
+.msg.user{background:#e3f2fd}
+.msg.agent{background:#f0f0f0}
+.msg.tool{font-size:11px;color:#6e6e73;background:transparent;margin-bottom:2px}
+.tbl{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}
+.tbl td,.tbl th{border:1px solid #e8e8ed;padding:5px 8px;text-align:left}
+.tbl th{background:#f5f5f7}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Prava Full App</h1>
+<p class="sub">Cards · Mandates · Approve a Buy · Agent · UCP Search · GIF Agent</p>
+
+<div class="tabs" id="tabs">
+  <button class="tab active" data-tab="cards">Cards</button>
+  <button class="tab" data-tab="mandates">Mandates</button>
+  <button class="tab" data-tab="buy">Approve a Buy</button>
+  <button class="tab" data-tab="agent">Agent</button>
+  <button class="tab" data-tab="ucp">UCP Search</button>
+  <button class="tab" data-tab="gif">GIF Agent</button>
+</div>
+
+<!-- Cards -->
+<div class="tc active" id="tc-cards">
+  <div class="box">
+    <h3>Credit Card Wallet (for reuse)</h3>
+    <div id="card-list">Loading...</div>
+    <div class="flex mt">
+      <button class="btn btn-p btn-sm" id="card-refresh">Refresh</button>
+      <button class="btn btn-s btn-sm" id="card-add">+ Add Card</button>
+    </div>
+    <div class="mono mt" id="card-status"></div>
+  </div>
+</div>
+
+<!-- Mandates -->
+<div class="tc" id="tc-mandates">
+  <div class="box">
+    <h3>Generate Mandate</h3>
+    <div class="inline mb">
+      <input class="inp" id="mandate-card" placeholder="card_id (optional)">
+      <button class="btn btn-s" id="mandate-new">+ New Mandate</button>
+    </div>
+    <div id="mandate-status" class="st b"></div>
+  </div>
+  <div class="box">
+    <h3>View Mandates</h3>
+    <button class="btn btn-p btn-sm" id="mandate-refresh">Refresh</button>
+    <div id="mandate-list">Loading...</div>
+    <div id="mandate-detail" class="mono mt"></div>
+  </div>
+</div>
+
+<!-- Approve a Buy -->
+<div class="tc" id="tc-buy">
+  <div class="box">
+    <h3>Approve a Buy</h3>
+    <div class="inline mb">
+      <input class="inp" id="buy-title" placeholder="Product title">
+    </div>
+    <div class="inline mb">
+      <input class="inp" id="buy-amount" placeholder="Amount e.g. 49.99">
+      <input class="inp" id="buy-currency" placeholder="USD" value="USD" style="width:90px">
+      <input class="inp" id="buy-card" placeholder="card_id (optional)" style="flex:1.5">
+    </div>
+    <button class="btn btn-p" id="buy-start">Create Payment Session</button>
+    <div id="buy-status" class="st b"></div>
+    <div id="buy-approve" class="h mt">
+      <button class="btn btn-s" id="buy-open">Open Approval Page</button>
+      <button class="btn btn-o btn-sm" id="buy-poll">Check Payment Status</button>
+    </div>
+    <div id="buy-result" class="mono mt"></div>
+  </div>
+</div>
+
+<!-- Agent -->
+<div class="tc" id="tc-agent">
+  <div class="box">
+    <h3>Register Agent</h3>
+    <div class="inline mb">
+      <input class="inp" id="agent-name" placeholder="Agent name" value="wallet-agent">
+      <input class="inp" id="agent-platform" placeholder="platform" value="custom" style="width:120px">
+    </div>
+    <div class="flex">
+      <button class="btn btn-p btn-sm" id="agent-link">Generate Link</button>
+      <button class="btn btn-o btn-sm" id="agent-poll">Check Approval</button>
+      <button class="btn btn-d btn-sm" id="agent-unlink">Unlink</button>
+    </div>
+    <div id="agent-status" class="mono mt"></div>
+  </div>
+</div>
+
+<!-- UCP Search -->
+<div class="tc" id="tc-ucp">
+  <div class="box">
+    <h3>Shopify UCP Product Search</h3>
+    <div class="inline mb">
+      <input class="inp" id="ucp-q" placeholder="Search products...">
+      <input class="inp" id="ucp-min" placeholder="Min $" style="width:80px">
+      <input class="inp" id="ucp-max" placeholder="Max $" style="width:80px">
+      <select class="inp" id="ucp-country" style="width:90px">
+        <option value="US">US</option><option value="SG">SG</option><option value="CA">CA</option><option value="GB">GB</option>
+      </select>
+      <button class="btn btn-p" id="ucp-go">Search</button>
+    </div>
+    <div id="ucp-res"></div>
+  </div>
+</div>
+
+<!-- GIF Agent -->
+<div class="tc" id="tc-gif">
+  <div class="box">
+    <h3>GIF Commerce Agent</h3>
+    <select class="inp" id="gif-level" style="max-width:220px">
+      <option value="fast-direct">Fast · Direct</option>
+      <option value="medium-cautious" selected>Medium · Cautious</option>
+      <option value="extremely-thorough">Extreme · Thorough</option>
+    </select>
+    <div id="chat-area"></div>
+    <div class="inline mt">
+      <input class="inp" id="gif-input" placeholder='e.g. "Find wireless headphones under $100 shipped to Singapore"'>
+      <button class="btn btn-p" id="gif-send">Send</button>
+    </div>
+  </div>
+</div>
+
+</div>
+
+<script>
+const A=''
+let pollTimer=null, buySession=null
+
+function $(id){return document.getElementById(id)}
+function h(id){$(id).classList.add('h')}
+function s(id){$(id).classList.remove('h')}
+
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'))
+  document.querySelectorAll('.tc').forEach(x=>x.classList.remove('active'))
+  t.classList.add('active'); $('tc-'+t.dataset.tab).classList.add('active')
+}))
+
+function makeUrl(session){const u=new URL(session.iframe_url);u.searchParams.set('session_token',session.session_token);return u.toString()}
+function status(el,cls,txt){el.className='st '+cls;el.textContent=txt}
+
+// ── Cards ──
+async function loadCards(){try{
+  const r=await fetch(A+'/api/cards');const d=await r.json()
+  if(!Array.isArray(d)) throw new Error(d.error||'Failed')
+  const el=$('card-list')
+  if(!d.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No saved cards. Add one to build a reusable wallet.</p>';return}
+  el.innerHTML=d.map(c=>`<div class=row><div class=ri><div class=l>${(c.card_brand||'visa').toUpperCase()} •••• ${c.card_last4}</div><div class=d>Exp ${c.card_exp_month||'?'}/${c.card_exp_year||'?'}${c.is_default?' · Default':''} · ${c.card_id||''}</div></div><span class=badge>${c.status}</span><button class="btn btn-o btn-sm delc" data-id="${c.card_id}">Delete</button></div>`).join('')
+  el.querySelectorAll('.delc').forEach(b=>b.addEventListener('click',async()=>{
+    await fetch(A+'/api/cards/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card_id:b.dataset.id})});loadCards()
+  }))
+}catch(e){$('card-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
+$('card-refresh').addEventListener('click',loadCards)
+$('card-add').addEventListener('click',async()=>{
+  status($('card-status'),'b','Creating enrollment session...')
+  try{
+    const r=await fetch(A+'/api/cards/enroll',{method:'POST'})
+    const d=await r.json()
+    if(!d.session_id) throw new Error(d.error||'Failed')
+    const link=makeUrl(d)
+    window.open(link,'pravaCard','width=500,height=750,scrollbars=yes,resizable=yes')
+    status($('card-status'),'g','Popup opened. Enter test card: 4622 9431 2313 7789 · CVV 757 · Exp 12/27. OTP: 456789 if asked.')
+    setTimeout(loadCards,12000)
+  }catch(e){status($('card-status'),'r','Error: '+e.message)}
+})
+
+// ── Mandates ──
+async function loadMandates(){try{
+  const r=await fetch(A+'/api/mandates');const d=await r.json()
+  if(!Array.isArray(d)) throw new Error(d.error||'Failed')
+  const el=$('mandate-list')
+  if(!d.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No mandates.</p>';return}
+  el.innerHTML=d.map(m=>`<div class=row><div class=ri><div class=l>${m.merchantName||'Test Mart'} — $${m.approvedAmount}/ch</div><div class=d>${m.recurringFrequency} · ${m.remaining?'$'+m.remaining+' left':'Consumed'} · ${m.status} · ${m.id}</div></div>
+    <button class="btn btn-p btn-sm ch-btn" data-m="${m.id}">Charge $10</button>
+    <button class="btn btn-o btn-sm lc-btn" data-m="${m.id}" data-a="pause">Pause</button>
+    <button class="btn btn-o btn-sm lc-btn" data-m="${m.id}" data-a="resume">Resume</button>
+    <button class="btn btn-d btn-sm lc-btn" data-m="${m.id}" data-a="cancel">Cancel</button></div>`).join('')
+  el.querySelectorAll('.ch-btn').forEach(b=>b.addEventListener('click',()=>doCharge(b.dataset.m)))
+  el.querySelectorAll('.lc-btn').forEach(b=>b.addEventListener('click',async()=>{
+    const r=await fetch(A+'/api/mandate/'+b.dataset.m+'/'+b.dataset.a,{method:'POST'});const d=await r.json()
+    $('mandate-detail').textContent=JSON.stringify(d,null,2);loadMandates()
+  }))
+}catch(e){$('mandate-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
+
+$('mandate-refresh').addEventListener('click',loadMandates)
+$('mandate-new').addEventListener('click',async()=>{
+  status($('mandate-status'),'b','Creating mandate setup session...')
+  try{
+    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card_id:$('mandate-card').value||null})})
+    const d=await r.json()
+    if(!d.session_id) throw new Error(d.error||'Failed')
+    window.open(makeUrl(d),'pravaSetup','width=500,height=750,scrollbars=yes,resizable=yes')
+    status($('mandate-status'),'g','Popup opened. Approve with passkey. OTP: 456789 if asked.')
+    setTimeout(loadMandates,12000)
+  }catch(e){status($('mandate-status'),'r','Error: '+e.message)}
+})
+
+async function doCharge(m){
+  try{
+    const r=await fetch(A+'/api/mandate/'+m+'/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount:'10.00'})})
+    const d=await r.json()
+    if(!r.ok) throw new Error(d.error||'Failed')
+    $('mandate-detail').textContent='Token: '+(d.credentials?.token||'?')+' · CVV: '+(d.credentials?.dynamicCvv||'?')+' · Txn: '+(d.transactionId||'')+'\n'+JSON.stringify(d,null,2)
+  }catch(e){$('mandate-detail').textContent='Error: '+e.message}
+}
+
+// ── Approve a Buy ──
+$('buy-start').addEventListener('click',async()=>{
+  const amount=$('buy-amount').value.trim();if(!amount)return
+  status($('buy-status'),'b','Creating payment session...')
+  try{
+    const r=await fetch(A+'/api/buy/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_title:$('buy-title').value||'Purchase',amount,currency:$('buy-currency').value||'USD',card_id:$('buy-card').value||null})})
+    const d=await r.json()
+    if(!d.session_id) throw new Error(d.error||'Failed')
+    buySession=d
+    status($('buy-status'),'g','Session created: '+d.session_id)
+    s('buy-approve');$('buy-result').textContent=JSON.stringify(d,null,2)
+  }catch(e){status($('buy-status'),'r','Error: '+e.message)}
+})
+$('buy-open').addEventListener('click',()=>{if(buySession)window.open(makeUrl(buySession),'pravaBuy','width=500,height=750,scrollbars=yes,resizable=yes')})
+$('buy-poll').addEventListener('click',async()=>{
+  if(!buySession)return
+  try{
+    const r=await fetch(A+'/api/session/'+buySession.session_id+'/result');const d=await r.json()
+    $('buy-result').textContent=JSON.stringify(d,null,2)
+    status($('buy-status'),(d.status==='completed'?'g':'y'),'Status: '+(d.status||'unknown'))
+  }catch(e){status($('buy-status'),'r','Error: '+e.message)}
+})
+
+// ── Agent ──
+async function agentStatus(){
+  try{
+    const r=await fetch(A+'/api/agent/status');const d=await r.json()
+    $('agent-status').textContent=JSON.stringify(d,null,2)
+  }catch(e){$('agent-status').textContent='Error: '+e.message}
+}
+$('agent-link').addEventListener('click',async()=>{
+  try{
+    const r=await fetch(A+'/api/agent/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('agent-name').value||'wallet-agent',platform:$('agent-platform').value||'custom'})})
+    const d=await r.json()
+    $('agent-status').textContent=d.url?('Open in browser and approve: '+d.url):JSON.stringify(d,null,2)
+  }catch(e){$('agent-status').textContent='Error: '+e.message}
+})
+$('agent-poll').addEventListener('click',async()=>{
+  try{
+    const r=await fetch(A+'/api/agent/poll',{method:'POST'});const d=await r.json()
+    $('agent-status').textContent=JSON.stringify(d,null,2)
+  }catch(e){$('agent-status').textContent='Error: '+e.message}
+})
+$('agent-unlink').addEventListener('click',async()=>{
+  const r=await fetch(A+'/api/agent/unlink',{method:'POST'});const d=await r.json()
+  $('agent-status').textContent=JSON.stringify(d,null,2)
+})
+
+// ── UCP Search ──
+$('ucp-go').addEventListener('click',async()=>{
+  const q=$('ucp-q').value.trim();if(!q)return
+  const el=$('ucp-res');el.innerHTML='<p style=font-size:13px;color:#6e6e73>Searching Shopify catalog...</p>'
+  try{
+    let url=`/api/ucp/search?q=${encodeURIComponent(q)}&limit=10&shipsTo=${$('ucp-country').value}`
+    if($('ucp-min').value)url+=`&priceMin=${$('ucp-min').value}`
+    if($('ucp-max').value)url+=`&priceMax=${$('ucp-max').value}`
+    const r=await fetch(url);const d=await r.json()
+    if(d.error) throw new Error(d.error)
+    const res=d.results||[]
+    if(!res.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No results.</p>';return}
+    el.innerHTML=res.map((p,i)=>`<div class=row><div class=ri><div class=l>${p.title}</div><div class=d>${p.price_range?`$${p.price_range.min}-${p.price_range.max}`:'N/A'}${p.rating?` · ★ ${p.rating.value}`:''} · ${p.variants?.[0]?.seller||''}</div></div><button class="btn btn-o btn-sm" onclick="alert('${(p.variants?.[0]?.checkout_url||'').replace(/'/g,"")}')">Checkout URL</button></div>`).join('')
+  }catch(e){el.innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}
+})
+
+// ── GIF Agent ──
+const chatArea=$('chat-area');let chatHist=[]
+function addMsg(role,txt){const el=document.createElement('div');el.className='msg '+role;el.textContent=txt;chatArea.appendChild(el);chatArea.scrollTop=chatArea.scrollHeight}
+function addTool(txt){const el=document.createElement('div');el.className='msg tool';el.textContent=txt;chatArea.appendChild(el);chatArea.scrollTop=chatArea.scrollHeight}
+$('gif-send').addEventListener('click',sendGif)
+$('gif-input').addEventListener('keydown',e=>{if(e.key==='Enter')sendGif()})
+
+async function sendGif(){
+  const text=$('gif-input').value.trim();if(!text)return
+  $('gif-input').value='';addMsg('user',text);chatHist.push({role:'user',content:text})
+  addMsg('agent','Thinking...')
+  let acc='',streamEl=null
+  try{
+    const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,history:chatHist,thinking_level:$('gif-level').value})})
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buf=''
+    while(true){
+      const {done,value}=await reader.read();if(done)break
+      buf+=decoder.decode(value,{stream:true})
+      const events=buf.split('\n\n');buf=events.pop()||''
+      for(const ev of events){
+        const lines=ev.split('\n');const type=lines.find(l=>l.startsWith('event: '))?.slice(7)
+        const dataLine=lines.find(l=>l.startsWith('data: '))?.slice(6);if(!dataLine)continue
+        let data;try{data=JSON.parse(dataLine)}catch{continue}
+        if(type==='agent.message'){
+          if(data.streaming){if(!streamEl){streamEl=chatArea.lastElementChild;streamEl.textContent=''}acc+=data.content;streamEl.textContent=acc}
+          else if(data.content){streamEl=null;acc=data.content}
+        }else if(type==='agent.tool'){addTool('🔧 '+data.name+' '+JSON.stringify(data.args).slice(0,120))}
+        else if(type==='agent.error'){addMsg('agent','Error: '+data.message)}
+      }
+    }
+    if(acc)chatHist.push({role:'assistant',content:acc})
+    if(streamEl&&!acc)streamEl.remove()
+  }catch(e){addMsg('agent','Connection error: '+e.message)}
+}
+
+// init
+loadCards();loadMandates();agentStatus()
+addMsg('agent','Hello! I\'m your GIF commerce agent. I can research products across Shopify, verify claims, and set up Prava payments when you\'re ready to buy.')
+</script>
+</body>
+</html>
