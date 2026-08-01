@@ -15,7 +15,23 @@ import { buildSystemPrompt, THINKING_LEVELS } from './gif.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HTML_PATH = path.resolve(__dirname, 'index.html')
 const SKILL_PATH = path.resolve(__dirname, 'skill.md')
-const CLI_PATH = process.env.PRAVA_CLI_PATH || path.resolve(__dirname, '../lib/prava-wrap')
+
+// Resolve the prava CLI binary. Order: env var → npm global → local lib/prava-wrap → PATH.
+function resolveCliPath() {
+  if (process.env.PRAVA_CLI_PATH) return process.env.PRAVA_CLI_PATH
+  const candidates = []
+  if (process.platform === 'win32') {
+    candidates.push(path.join(process.env.APPDATA || '', 'npm', 'prava.cmd'))
+    candidates.push(path.join(process.env.ProgramFiles || '', 'nodejs', 'prava.cmd'))
+  } else {
+    candidates.push(path.join(process.env.HOME || '', '.npm-global', 'bin', 'prava'))
+    candidates.push('/usr/local/bin/prava', '/usr/bin/prava')
+  }
+  candidates.push(path.resolve(__dirname, '../lib/prava-wrap'))
+  for (const c of candidates) { if (fs.existsSync(c)) return c }
+  return 'prava' // fall back to PATH lookup
+}
+const CLI_PATH = resolveCliPath()
 
 // ─────────────────────────────────────────────────────────────
 // GIF AGENT — TOOL DEFINITIONS
@@ -374,34 +390,41 @@ function sh(cmd) {
     return { success: true, data: out.trim() }
   } catch (err) {
     const msg = err.stderr?.trim() || err.message
-    return { success: false, error: msg }
+    const out = err.stdout?.toString?.()?.trim()
+    return { success: false, error: msg, data: out || '' }
   }
+}
+
+function cliAvailable() {
+  return fs.existsSync(CLI_PATH)
 }
 
 function agentStatus() {
-  const r = sh(`${CLI_PATH} status 2>/dev/null`)
-  if (!r.success) {
-    return { success: false, error: 'Prava CLI not available at ' + CLI_PATH + '. Agent registration requires the `prava` binary. Install it and set PRAVA_CLI_PATH.' }
-  }
-  const nameMatch = r.data.match(/Agent:\s+(.+)/)
-  const statusMatch = r.data.match(/Status:\s+(\w+)/)
-  const idMatch = r.data.match(/\((\S+)\)/)
-  return { success: true, data: { name: nameMatch ? nameMatch[1].trim() : null, status: statusMatch ? statusMatch[1] : null, agentId: idMatch ? idMatch[1] : null, raw: r.data } }
+  if (!cliAvailable()) return { success: false, error: 'Prava CLI not found at ' + CLI_PATH + '. Install with: npm install -g @prava-sdk/cli, then set PRAVA_CLI_PATH.' }
+  const r = sh(`"${CLI_PATH}" status 2>&1`)
+  // No agent configured / pending / expired → the CLI exits 2 but that's a valid state to report.
+  const text = r.success ? r.data : (r.data || r.error || '')
+  const nameMatch = text.match(/Agent:\s+(.+)/)
+  const statusMatch = text.match(/Status:\s+(\w+)/)
+  const idMatch = text.match(/\((\S+)\)/)
+  return { success: true, data: { name: nameMatch ? nameMatch[1].trim() : null, status: statusMatch ? statusMatch[1] : null, agentId: idMatch ? idMatch[1] : null, raw: text } }
 }
 
 function linkAgent(name, platform) {
-  const r = sh(`${CLI_PATH} setup --name "${name}" --platform ${platform} 2>/dev/null`)
-  if (!r.success) return { success: false, error: 'Prava CLI not available at ' + CLI_PATH + '. Install the prava binary and set PRAVA_CLI_PATH.' }
-  const linkMatch = r.data.match(/https:\/\/pay\.prava\.space\/link-agent\?lid=(\S+)/)
+  if (!cliAvailable()) return { success: false, error: 'Prava CLI not found at ' + CLI_PATH + '. Install with: npm install -g @prava-sdk/cli, then set PRAVA_CLI_PATH.' }
+  const r = sh(`"${CLI_PATH}" setup --name "${name}" --platform ${platform || 'custom'} 2>&1`)
+  const text = r.success ? r.data : (r.data || r.error || '')
+  const linkMatch = text.match(/https:\/\/pay\.prava\.space\/link-agent\?lid=(\S+)/)
   const lid = linkMatch ? linkMatch[1] : null
-  return { success: true, data: { url: linkMatch ? linkMatch[0] : null, linkId: lid, raw: r.data } }
+  return { success: true, data: { url: linkMatch ? linkMatch[0] : null, linkId: lid, raw: text } }
 }
 
 function pollLink() {
-  const r = sh(`${CLI_PATH} setup poll 2>/dev/null`)
-  if (!r.success) return { success: false, error: 'Prava CLI not available at ' + CLI_PATH }
-  const agentMatch = r.data.match(/Agent ID: (\S+)/)
-  return { success: true, data: { agentId: agentMatch ? agentMatch[1] : null, raw: r.data } }
+  if (!cliAvailable()) return { success: false, error: 'Prava CLI not found at ' + CLI_PATH + '. Install with: npm install -g @prava-sdk/cli, then set PRAVA_CLI_PATH.' }
+  const r = sh(`"${CLI_PATH}" setup poll 2>&1`)
+  const text = r.success ? r.data : (r.data || r.error || '')
+  const agentMatch = text.match(/Agent ID: (\S+)/)
+  return { success: true, data: { agentId: agentMatch ? agentMatch[1] : null, raw: text } }
 }
 
 function unlinkAgent() {
@@ -572,5 +595,6 @@ http.createServer(handle).listen(cfg.port, () => {
   console.log(`Prava Full App running at http://localhost:${cfg.port}`)
   console.log(`  cards / mandates / buy-approval / payment-status / agent / UCP / GIF-chat`)
   console.log(`  agent model: ${cfg.agentModel}`)
-  console.log(`  prava CLI (agent registration): ${CLI_PATH} (${fs.existsSync(CLI_PATH) ? 'present' : 'MISSING — install prava binary'})`)
+  const cliState = cliAvailable() ? 'present' : 'MISSING — install with: npm install -g @prava-sdk/cli'
+  console.log(`  prava CLI (agent registration): ${CLI_PATH} (${cliState})`)
 })

@@ -38,7 +38,7 @@ node server.js
 | `PRAVA_API_BASE` | `https://sandbox.api.prava.space` | sandbox base URL |
 | `PRAVA_CUSTOMER_ID` / `PRAVA_CUSTOMER_EMAIL` | `demo_user_001` / `demo@example.com` | customer identity |
 | `OPencode_API_KEY` / `OPencode_API_URL` / `AGENT_MODEL` | opencode defaults | GIF agent model |
-| `PRAVA_CLI_PATH` | `../lib/prava-wrap` | path to the `prava` CLI binary (agent registration only) |
+| `PRAVA_CLI_PATH` | auto-detected (`@prava-sdk/cli` global, `../lib/prava-wrap`) | path to the `prava` CLI binary (agent registration) |
 
 ## Sandbox test card
 
@@ -87,7 +87,9 @@ node server.js
 ## Notes
 
 - Payment sessions are short-lived and single-use; quotes/approval URLs expire (~15 min).
-- The **Prava CLI binary is not vendored** (the repo's `lib/prava-wrap` points to an Android path).
-  Everything except *agent registration* uses the REST API + direct UCP and works without it.
-  For agent registration, install the `prava` binary and set `PRAVA_CLI_PATH`.
+- **Agent registration needs the `prava` CLI** (`@prava-sdk/cli`). Install it globally:
+  `npm install -g @prava-sdk/cli`. The server auto-detects it (npm global dir, `../lib/prava-wrap`,
+  or PATH) — override with `PRAVA_CLI_PATH`. Everything else (cards, mandates, buy approval,
+  payment status, UCP search, GIF agent) uses the REST API + direct UCP and works without it.
+- `lib/prava-wrap` is a portable launcher for the CLI (replaces the legacy Android path).
 - Sandbox charge/report endpoints expect sandbox auth codes (`SANDBOX_OK`, response `00`).
