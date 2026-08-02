@@ -58,6 +58,20 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'get_cached_product',
+      description: "Retrieve a previously fetched product's EXACT variant_id + seller_domain + checkout_url from the local cache by product_id. Use this when the user asks to buy — never invent a variant_id or product id. Returns the variants with their seller domains.",
+      parameters: {
+        type: 'object',
+        properties: {
+          product_id: { type: 'string', description: 'The gid:// product ID you fetched earlier with get_product (copy it exactly from the search/get_product result)' },
+        },
+        required: ['product_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_user_profile',
       description: 'Read the user\'s stored personal profile (internal passive): age, country, budget, devices, dietary identity, voltage standard, etc. Use this to personalize recommendations.',
       parameters: {
@@ -366,9 +380,10 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 
 ## Buying with Prava (checkout protocol)
 1. Only call prava_checkout after the user has EXPLICITLY chosen a variant and accepted the quoted price.
-2. Stage 1 returns an approval_url — share it with the user and wait for their passkey/OTP approval. Do NOT claim success yet.
-3. Stage 2 (approve=true) polls the session; if it returns awaiting_approval, tell the user to finish approving and retry.
-4. When it returns status "paid", report the order and the amount paid.
+2. BEFORE calling prava_checkout, call get_cached_product with the EXACT product_id from the earlier get_product/search result to get the true variant_id + seller_domain. NEVER invent or guess product_id, variant_id, or seller_domain — use only ids that appear verbatim in tool results. Do not construct gid:// strings yourself.
+3. Stage 1 returns an approval_url — share it with the user and wait for their passkey/OTP approval. Do NOT claim success yet.
+4. Stage 2 (approve=true) polls the session; if it returns awaiting_approval, tell the user to finish approving and retry.
+5. When it returns status "paid", report the order and the amount paid.
 
 ## SOURCE DISCOVERY & REGISTRATION (IMPORTANT)
 The external source registry is NOT pre-populated. You must DISCOVER and REGISTER authoritative sources yourself:
@@ -544,8 +559,54 @@ async function handlePravaCheckout(args) {
   })
 }
 
-async function callTool(name, args) {
-  const userId = args.user_id || 'demo_user'
+// Complete a checkout after the user approved in the popup: poll the session for
+// credentials, then pay the quoted merchant checkout via the Browser Harness.
+async function handlePravaComplete(req, res) {
+  const body = await readBody(req)
+  if (!body.session_id || !body.checkout_session_id) {
+    res.writeHead(400, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: 'session_id and checkout_session_id required' }))
+    return
+  }
+  const pr = await prava.getPaymentResult(body.session_id)
+  if (!pr.success) {
+    res.writeHead(502, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: pr.error }))
+    return
+  }
+  const status = pr.data.status
+  if (status === 'pending' || status === 'processing') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ status: 'awaiting_approval', message: 'User has not approved yet.' }))
+    return
+  }
+  if (status === 'failed' || status === 'expired') {
+    res.writeHead(400, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: 'Session ' + status }))
+    return
+  }
+  const txn = pr.data.transactions?.[0]?.line_items?.[0]
+  const token = txn?.token
+  const cryptogram = txn?.dynamic_cvv
+  if (!token || !cryptogram) {
+    res.writeHead(502, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: 'No credentials ready (status ' + status + ')' }))
+    return
+  }
+  const credentials = { token, cryptogram }
+  if (txn?.expiry_month) credentials.expiry_month = txn.expiry_month
+  if (txn?.expiry_year) credentials.expiry_year = txn.expiry_year
+  const r = await wallet.shopCheckout(body.checkout_session_id, credentials)
+  if (r.success) {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ status: 'paid', order_id: r.data.order_id, amount: r.data.amount, note: 'Merchant checkout completed via Prava Browser Harness.' }))
+    return
+  }
+  res.writeHead(502, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify({ error: r.error, data: r.data }))
+}
+
+async function callTool(name, args) {  const userId = args.user_id || 'demo_user'
   switch (name) {
     case 'search_products': {
       const r = await shopify.searchProducts(args.query, {
@@ -562,7 +623,13 @@ async function callTool(name, args) {
     case 'get_product': {
       const r = await shopify.getProduct(args.product_id, { shipsTo: args.shipsTo || 'US' })
       if (!r.success) return JSON.stringify({ error: r.error })
+      db.cacheProduct(args.product_id, r.data.title, r.data)
       return JSON.stringify(r.data)
+    }
+    case 'get_cached_product': {
+      const p = db.getCachedProduct(args.product_id)
+      if (!p) return JSON.stringify({ error: 'No cached product for ' + args.product_id + ' — call get_product first' })
+      return JSON.stringify(p.snapshot)
     }
     case 'get_user_profile':
       return JSON.stringify(db.getProfile(userId))
@@ -824,12 +891,21 @@ function handle(req, res) {
     return
   }
 
+  if (pathname === '/api/prava/checkout/complete' && method === 'POST') {
+    handlePravaComplete(req, res)
+    return
+  }
+
   res.writeHead(404)
   res.end('Not found')
 }
 
 const PORT = Number(process.env.AGENT_PORT || 3300)
-http.createServer(handle).listen(PORT, () => {
-  console.log(`Commerce Agent running at http://localhost:${PORT}`)
-  console.log(`  model: ${MODEL}  ·  tools: ${TOOLS.length}  ·  db: sqlite`)
-})
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  http.createServer(handle).listen(PORT, () => {
+    console.log(`Commerce Agent running at http://localhost:${PORT}`)
+    console.log(`  model: ${MODEL}  ·  tools: ${TOOLS.length}  ·  db: sqlite`)
+  })
+}
+
+export { handle }

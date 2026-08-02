@@ -29,6 +29,10 @@
   #send:hover { background: #164080; }
   #send:disabled { opacity: 0.5; cursor: not-allowed; }
   .clear-btn { background: none; border: 1px solid #2a2a4a; color: #8b949e; border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+  #bottom-nav { display: flex; border-top: 1px solid #2a2a4a; background: #16213e; flex-shrink: 0; }
+  #bottom-nav a { flex: 1; text-align: center; padding: 12px; font-size: 13px; font-weight: 600; text-decoration: none; color: #8b949e; }
+  #bottom-nav a.active { color: #7ec8e3; background: #0f3460; }
+  #bottom-nav a:hover { color: #7ec8e3; }
 </style>
 </head>
 <body>
@@ -147,6 +151,7 @@ async function send() {
         addToolEvent(`🔧 <b>${data.name}</b> ${JSON.stringify(data.args).slice(0, 120)}`)
         break
       case 'agent.tool_result':
+        handlePravaResult(data)
         break
       case 'agent.state':
         if (data.state === 'loading') addToolEvent('⏳ ' + data.message)
@@ -158,8 +163,59 @@ async function send() {
   }
 }
 
+// When prava_checkout returns an approval_url, auto-open it and poll until paid.
+let pravaWin = null
+let pravaPolling = false
+async function handlePravaResult(data) {
+  const r = data.result
+  if (!r || typeof r !== 'object') return
+  if (r.status === 'awaiting_approval' && r.approval_url && !pravaPolling) {
+    addToolEvent('⏳ Opening Prava approval page — approve with your passkey/OTP.')
+    pravaWin = window.open(r.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
+    if (pravaWin) pravaWin.focus()
+    pravaPolling = true
+    pollComplete(r.session_id, r.checkout_session_id)
+  } else if (r.status === 'awaiting_approval') {
+    addToolEvent('⏳ Waiting for your passkey approval…')
+  } else if (r.status === 'paid') {
+    addMsg('assistant', '✅ Purchase complete — order ' + (r.order_id || 'placed') + (r.amount ? ' (' + JSON.stringify(r.amount) + ')' : '') + '.')
+    if (pravaWin && !pravaWin.closed) { pravaWin.close(); pravaWin = null }
+  } else if (r.error) {
+    addMsg('error', r.error)
+  }
+}
+
+async function pollComplete(sessionId, checkoutSessionId) {
+  let tries = 0
+  while (tries < 40) {
+    tries++
+    await new Promise(r => setTimeout(r, 3000))
+    try {
+      const res = await fetch('/api/prava/checkout/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, checkout_session_id: checkoutSessionId }),
+      })
+      const d = await res.json()
+      if (d.status === 'paid') {
+        pravaPolling = false
+        handlePravaResult({ result: d })
+        return
+      }
+      if (d.error) { addMsg('error', d.error); pravaPolling = false; return }
+      addToolEvent('⏳ Awaiting approval…')
+    } catch (e) { /* retry */ }
+  }
+  pravaPolling = false
+  addMsg('error', 'Timed out waiting for approval. Retry the checkout.')
+}
+
 addMsg('assistant', 'Hello! I\'m your reasoning & personalizing commerce agent.\n\nI can research products across the Shopify catalog, apply your personal profile, verify claims, and help you decide. Ask me anything — e.g. "find me trail running shoes under $150" or "is this gadget right for me in Singapore?"')
 $('input').focus()
 </script>
+<nav id="bottom-nav">
+  <a href="/">Dashboard</a>
+  <a href="/market" class="active">Market</a>
+</nav>
 </body>
 </html>

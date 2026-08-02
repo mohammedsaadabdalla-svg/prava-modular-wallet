@@ -76,6 +76,15 @@ CREATE TABLE IF NOT EXISTS session_notes (
   content    TEXT,
   created_at TEXT
 );
+
+-- ── UCP product cache: snapshots of get_product results so the agent can look up
+--    exact variant_id + seller_domain by product id instead of guessing. ──
+CREATE TABLE IF NOT EXISTS ucp_products (
+  product_id TEXT PRIMARY KEY,
+  title      TEXT,
+  snapshot   TEXT,
+  fetched_at TEXT
+);
 `)
 
 const PROFILE = db.prepare('SELECT * FROM internal_passive_profile WHERE user_id = ?')
@@ -201,6 +210,25 @@ function listNotes(sessionId) {
   return LIST_NOTES.all(sessionId)
 }
 
+// ── UCP product cache ──
+const UPSERT_PRODUCT = db.prepare(`
+  INSERT OR REPLACE INTO ucp_products (product_id, title, snapshot, fetched_at)
+  VALUES (?,?,?,?)
+`)
+const GET_PRODUCT = db.prepare('SELECT * FROM ucp_products WHERE product_id = ?')
+
+function cacheProduct(productId, title, snapshot) {
+  UPSERT_PRODUCT.run(productId, title, JSON.stringify(snapshot), new Date().toISOString())
+  return snapshot
+}
+
+function getCachedProduct(productId) {
+  const row = GET_PRODUCT.get(productId)
+  if (!row) return null
+  try { return { product_id: row.product_id, title: row.title, snapshot: JSON.parse(row.snapshot), fetched_at: row.fetched_at } }
+  catch { return null }
+}
+
 // ── No seeded sources. The agent must DISCOVER authoritative sources
 //    via search_web + webfetch and register them with add_data_source. ──
 
@@ -216,4 +244,6 @@ export default {
   listDecisions,
   addNote,
   listNotes,
+  cacheProduct,
+  getCachedProduct,
 }

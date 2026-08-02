@@ -1,1 +1,3 @@
 agent.db
+agent.db-shm
+agent.db-wal

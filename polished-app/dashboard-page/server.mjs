@@ -300,7 +300,11 @@ async function handle(req, res) {
   fail(res, 404, 'Not found')
 }
 
-http.createServer(handle).listen(cfg.port, () => {
-  console.log(`Polished Dashboard running at http://localhost:${cfg.port}`)
-  console.log(`  cards / mandates / subscriptions / transactions / cart`)
-})
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  http.createServer(handle).listen(cfg.port, () => {
+    console.log(`Polished Dashboard running at http://localhost:${cfg.port}`)
+    console.log(`  cards / mandates / subscriptions / transactions / cart`)
+  })
+}
+
+export { handle, HTML_PATH }
