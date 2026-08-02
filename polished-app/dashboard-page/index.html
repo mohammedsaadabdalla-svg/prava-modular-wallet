@@ -81,6 +81,7 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
     <div class="stat"><div class="l">Enrolled Cards</div><div class="v" id="s-cards">–</div><div class="hint">active cards in wallet</div></div>
     <div class="stat"><div class="l">Active Mandates</div><div class="v" id="s-mandates">–</div><div class="hint">standing authorizations</div></div>
     <div class="stat"><div class="l">Subscriptions</div><div class="v" id="s-subs">–</div><div class="hint">recurring mandates</div></div>
+    <div class="stat"><div class="l">Total Spent</div><div class="v" id="s-spent">–</div><div class="hint">from transaction history</div></div>
   </div>
 
   <div class="panel" id="pnl-cards">
@@ -96,6 +97,11 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
   <div class="panel" id="pnl-mandates">
     <div class="panel-h"><h2>Mandates</h2><span class="cnt" id="cnt-mandates">0</span></div>
     <div id="mandates-body"><div class="loading">Loading mandates…</div></div>
+  </div>
+
+  <div class="panel" id="pnl-txns">
+    <div class="panel-h"><h2>Transaction History</h2><span class="cnt" id="cnt-txns">0</span></div>
+    <div id="txns-body"><div class="loading">Loading transactions…</div></div>
   </div>
 </div>
 
@@ -200,6 +206,34 @@ async function loadSubs() {
   } catch (e) { $('subs-body').innerHTML = `<div class="empty">Failed to load subscriptions: ${escapeHtml(e.message)}</div>` }
 }
 
+// ── Transactions ──
+async function loadTxns() {
+  try {
+    const res = await fetch('/api/transactions'); const txns = await res.json()
+    const body = $('txns-body'); const cnt = $('cnt-txns')
+    cnt.textContent = txns.length
+    const total = txns.filter(t => (t.status || '').toUpperCase() === 'APPROVED')
+      .reduce((s, t) => s + (Number(t.amount) || 0), 0)
+    $('s-spent').textContent = fmtMoney(total, 'USD')
+    if (!txns.length) { body.innerHTML = '<div class="empty">No transactions yet. Charge a mandate or record a purchase to build history.</div>'; return }
+    body.innerHTML = txns.map(t => {
+      const isBad = (t.status || '').toUpperCase() === 'DECLINED' || (t.status || '').toUpperCase() === 'FAILED'
+      return `
+      <div class="row">
+        ${iconFor(t.type, t.status)}
+        <div class="ri">
+          <div class="t">${escapeHtml(t.description || t.merchant || 'Payment')}</div>
+          <div class="d">${escapeHtml(t.merchant || '—')} · ${fmtDate(t.created_at)}${t.card_last4 ? ' · •••• ' + escapeHtml(t.card_last4) : ''}</div>
+        </div>
+        <div class="amt">
+          <div class="a ${isBad ? 'neg' : 'neg'}">−${fmtMoney(t.amount, t.currency)}</div>
+          <div class="s">${badge(t.status)}</div>
+        </div>
+      </div>`
+    }).join('')
+  } catch (e) { $('txns-body').innerHTML = `<div class="empty">Failed to load transactions: ${escapeHtml(e.message)}</div>` }
+}
+
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 }
@@ -209,7 +243,7 @@ function tick() {
 }
 
 function refresh() {
-  loadCards(); loadMandates(); loadSubs()
+  loadCards(); loadMandates(); loadSubs(); loadTxns()
 }
 
 $('refresh').addEventListener('click', refresh)
