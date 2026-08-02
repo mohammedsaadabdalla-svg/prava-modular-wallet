@@ -86,6 +86,23 @@ CREATE TABLE IF NOT EXISTS ucp_products (
   fetched_at TEXT
 );
 
+-- ── UCP search-results index: every product returned by search_products is stored
+--    here (full snapshot incl. variants + seller domains) so the agent can recover
+--    the EXACT product_id/variant_id by title across turns without guessing. ──
+CREATE TABLE IF NOT EXISTS search_results (
+  product_id TEXT PRIMARY KEY,
+  query      TEXT,
+  title      TEXT,
+  seller     TEXT,
+  price_min  TEXT,
+  price_max  TEXT,
+  currency   TEXT,
+  available  INTEGER,
+  image_url  TEXT,
+  snapshot   TEXT,
+  searched_at TEXT
+);
+
 -- A checkout is a long-running state machine, not an LLM turn.  Keep only
 -- non-sensitive references here: never write Prava session tokens, card
 -- credentials, or raw provider responses to SQLite.
@@ -279,6 +296,72 @@ function listCachedProducts() {
   }).filter(Boolean)
 }
 
+// ── UCP search-results index ──
+const UPSERT_SEARCH = db.prepare(`
+  INSERT OR REPLACE INTO search_results (product_id, query, title, seller, price_min,
+    price_max, currency, available, image_url, snapshot, searched_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?)
+`)
+const GET_SEARCH = db.prepare('SELECT * FROM search_results WHERE product_id = ?')
+const LIST_SEARCH = db.prepare('SELECT * FROM search_results ORDER BY searched_at DESC LIMIT 50')
+
+// Persist every product from a search so the agent can recover exact ids later.
+function cacheSearchResults(results, query) {
+  const now = new Date().toISOString()
+  for (const r of results) {
+    const first = r.variants?.[0]
+    UPSERT_SEARCH.run(
+      r.id, query, r.title || null, first?.seller || first?.seller_domain || null,
+      r.price_range?.min ?? null, r.price_range?.max ?? null, r.price_range?.currency ?? 'USD',
+      first?.available === false ? 0 : 1, r.media?.[0]?.url || null,
+      JSON.stringify(r), now,
+    )
+  }
+  return results.length
+}
+
+// Recover a previously searched product by id or title match (returns snapshot).
+function getSearchResult(productId) {
+  const row = GET_SEARCH.get(productId)
+  if (!row) return null
+  return hydrateSearch(row)
+}
+
+// Full product snapshot for a product from the search index.
+function getSearchSnapshot(productId) {
+  const row = GET_SEARCH.get(productId)
+  if (!row) return null
+  try { return JSON.parse(row.snapshot) } catch { return null }
+}
+
+// Best-effort recovery by title keyword (e.g. "Reef Neptune").
+function findSearchByTitle(keyword) {
+  if (!keyword) return null
+  const rows = LIST_SEARCH.all()
+  const needle = keyword.toLowerCase()
+  let best = null
+  for (const row of rows) {
+    if (row.title && row.title.toLowerCase().includes(needle)) { best = row; break }
+  }
+  return best ? hydrateSearch(best) : null
+}
+
+function listSearchIndex() {
+  return LIST_SEARCH.all().map(hydrateSearch).filter(Boolean)
+}
+
+function hydrateSearch(row) {
+  try {
+    const snapshot = JSON.parse(row.snapshot)
+    return {
+      product_id: row.product_id, query: row.query, title: row.title,
+      seller: row.seller, price_min: row.price_min, price_max: row.price_max,
+      currency: row.currency, available: !!row.available, image_url: row.image_url,
+      searched_at: row.searched_at, snapshot,
+    }
+  } catch { return null }
+}
+
 // ── Durable checkout attempts ──
 const INSERT_CHECKOUT = db.prepare(`
   INSERT INTO checkout_attempts (
@@ -382,6 +465,13 @@ function findCachedVariant(productId, variantId, sellerDomain) {
       v.id === variantId && v.seller_domain === sellerDomain)
     if (variant) return { product, variant }
   }
+  // Fall back to the search-results index (full snapshots persisted on search).
+  const searchSnap = productId ? getSearchSnapshot(productId) : null
+  if (searchSnap) {
+    const variant = (searchSnap.variants || []).find(v =>
+      v.id === variantId && v.seller_domain === sellerDomain)
+    if (variant) return { product: { product_id: productId, title: searchSnap.title || null, snapshot: searchSnap }, variant }
+  }
   return null
 }
 
@@ -403,6 +493,11 @@ export default {
   cacheProduct,
   getCachedProduct,
   listCachedProducts,
+  cacheSearchResults,
+  getSearchResult,
+  getSearchSnapshot,
+  findSearchByTitle,
+  listSearchIndex,
   createCheckoutAttempt,
   getCheckoutAttempt,
   updateCheckoutAttempt,

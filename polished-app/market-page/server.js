@@ -59,13 +59,27 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'get_cached_product',
-      description: "Retrieve a previously fetched product's EXACT variant_id + seller_domain + checkout_url from the local cache by product_id. Use this when the user asks to buy — never invent a variant_id or product id. Returns the variants with their seller domains.",
+      description: "Retrieve a previously searched/fetched product's EXACT variant_id + seller_domain from the local DB cache by product_id. Use this when the user asks to buy — never invent a variant_id or product id. Returns the variants with their seller domains.",
       parameters: {
         type: 'object',
         properties: {
           product_id: { type: 'string', description: 'The gid:// product ID you fetched earlier with get_product (copy it exactly from the search/get_product result)' },
         },
         required: ['product_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_cached_products',
+      description: "Search the local DB cache of every product that was previously returned by search_products (by title keyword). Returns the REAL product_ids + variant_ids + seller_domains. Use this to recover an exact id by name instead of guessing or re-searching the network.",
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: 'A title keyword, e.g. "Reef Neptune" or "adidas grand court"' },
+        },
+        required: ['keyword'],
       },
     },
   },
@@ -368,7 +382,8 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 - When the user says "save/record/note this decision", call record_decision — do not require the word "confirm".
 
 ## Tools you have
-- search_products / get_product → Shopify Global Catalog (UCP). Supports price + country filters.
+- search_products / get_product → Shopify Global Catalog (UCP). Supports price + country filters. Search results are persisted to a local DB index.
+- search_cached_products / get_cached_product → look up the exact product_id + variant_id + seller_domain from the local DB index by title keyword or id. Use these to recover ids across turns instead of guessing or re-searching.
 - get_user_profile / update_user_profile → persistent personal database.
 - search_web → discover authoritative external data sources for a topic (find WHERE to verify claims).
 - webfetch → fetch a URL and read its content (consult primary sources directly).
@@ -380,10 +395,11 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 ## Buying with Prava (checkout protocol)
 1. Before a quote, call get_product for the selected product and identify one REAL in-stock variant: seller, color, size, quantity, and variant_id. If size/color is not known, ask; never choose a default for the user.
 2. Call prava_checkout with the exact product_id + variant_id + seller_domain copied from get_product. NEVER invent or guess any id.
-3. A successful result means a quote is ready, NOT that a payment is authorized. Tell the user that the app is showing the final merchant, item, and total for a separate confirmation. Do not claim a purchase is complete.
-4. Never call a payment-session or approval action yourself: only the user-facing confirmation button can advance a quote to payment.
-5. Once the user has chosen a product, STOP searching or swapping offers unless they explicitly ask to change it. If a quote fails, explain the stored, specific failure and offer alternatives; do not fabricate the cause.
-6. Report success only when the app returns status "paid" with an order confirmation. A checkout with an unknown outcome must be reconciled before retrying.
+3. EVERY product returned by search_products is stored in a local DB index. If you need a product_id/variant_id later (a later turn, after the search result scrolled out of context), call search_cached_products with a title keyword to recover the EXACT ids from the DB — do not re-search the network and do not invent ids. Prefer search_cached_products over re-running search_products when you already searched that product.
+4. A successful result means a quote is ready, NOT that a payment is authorized. Tell the user that the app is showing the final merchant, item, and total for a separate confirmation. Do not claim a purchase is complete.
+5. Never call a payment-session or approval action yourself: only the user-facing confirmation button can advance a quote to payment.
+6. Once the user has chosen a product, STOP searching or swapping offers unless they explicitly ask to change it. If a quote fails, explain the stored, specific failure and offer alternatives; do not fabricate the cause.
+7. Report success only when the app returns status "paid" with an order confirmation. A checkout with an unknown outcome must be reconciled before retrying.
 
 ## SOURCE DISCOVERY & REGISTRATION (IMPORTANT)
 The external source registry is NOT pre-populated. You must DISCOVER and REGISTER authoritative sources yourself:
@@ -601,7 +617,18 @@ async function quoteWithBoundedRetry(variantId, sellerDomain, quantity) {
 
 async function handlePravaCheckout(args) {
   const userId = args.user_id || 'demo_user'
-  const resolved = resolveExactVariant(args)
+  let resolved = resolveExactVariant(args)
+  // Fresh-state fix: if the variant isn't cached but the product_id looks real,
+  // fetch the product from Shopify and re-resolve — don't bounce an error back
+  // to the model (which just invents another id).
+  if (resolved.error && args.product_id && /^gid:\/\/shopify\/p\//.test(args.product_id)) {
+    const fresh = await shopify.getProduct(args.product_id, { shipsTo: 'US' })
+    if (fresh.success) {
+      db.cacheProduct(args.product_id, fresh.data.title, fresh.data)
+      db.cacheSearchResults([fresh.data], 'auto')
+      resolved = resolveExactVariant(args)
+    }
+  }
   if (resolved.error) return JSON.stringify({ error: resolved.error })
 
   const quantity = Math.max(1, Math.min(10, Math.floor(Number(args.quantity) || 1)))
@@ -870,6 +897,9 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
         shipsTo: args.shipsTo || 'US', limit: args.limit || 10,
       })
       if (!r.success) return JSON.stringify({ error: r.error })
+      // Persist full snapshots (incl. variants + seller domains) so the agent can
+      // recover the EXACT product_id/variant_id later instead of guessing.
+      db.cacheSearchResults(r.data.results, args.query)
       return JSON.stringify({ results: r.data.results.map(p => ({
         id: p.id, title: p.title, price: p.price_range,
         rating: p.rating, seller: p.variants?.[0]?.seller,
@@ -883,17 +913,36 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
       return JSON.stringify(r.data)
     }
     case 'get_cached_product': {
-      const p = db.getCachedProduct(args.product_id)
+      // Prefer the full get_product snapshot; fall back to the search index.
+      let p = db.getCachedProduct(args.product_id) || db.getSearchResult(args.product_id)
+      // Fresh-state fix: if the id isn't cached but looks like a real UCP product
+      // id, fetch it from Shopify directly and cache it — never error out.
+      if (!p && args.product_id && /^gid:\/\/shopify\/p\//.test(args.product_id)) {
+        const fresh = await shopify.getProduct(args.product_id, { shipsTo: 'US' })
+        if (fresh.success) {
+          db.cacheProduct(args.product_id, fresh.data.title, fresh.data)
+          db.cacheSearchResults([fresh.data], 'auto')
+          p = db.getCachedProduct(args.product_id)
+        }
+      }
       if (!p) {
         // On a miss, return the real cached catalog so the model can pick the
         // EXACT product_id + variant_id instead of fabricating one.
-        const available = db.listCachedProducts().map(c => ({
-          product_id: c.product_id,
-          title: c.title,
-          variants: (c.snapshot.variants || []).map(v => ({
-            variant_id: v.id, title: v.title, price: v.price, seller_domain: v.seller_domain,
-          })),
-        }))
+        const merged = [...db.listCachedProducts(), ...db.listSearchIndex()]
+        const seen = new Set()
+        const available = []
+        for (const c of merged) {
+          if (!c || seen.has(c.product_id)) continue
+          seen.add(c.product_id)
+          const snap = c.snapshot || c.snapshot
+          available.push({
+            product_id: c.product_id,
+            title: c.title,
+            variants: ((snap && snap.variants) || []).map(v => ({
+              variant_id: v.id, title: v.title, price: v.price, seller_domain: v.seller_domain,
+            })),
+          })
+        }
         return JSON.stringify({
           error: 'No cached product for "' + args.product_id + '" — that id does not exist.',
           tip: 'Never invent gid:// ids. Pick one of these REAL cached products and pass its exact product_id:',
@@ -901,6 +950,30 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
         })
       }
       return JSON.stringify(p.snapshot)
+    }
+    case 'search_cached_products': {
+      const keyword = (args.keyword || '').trim()
+      const index = db.listSearchIndex()
+      const needle = keyword.toLowerCase()
+      const matches = index.filter(s => s.title && s.title.toLowerCase().includes(needle))
+      const results = matches.map(s => ({
+        product_id: s.product_id,
+        title: s.title,
+        seller: s.seller,
+        price: s.price_min ? (s.price_max && s.price_max !== s.price_min ? s.price_min + '-' + s.price_max : s.price_min) : null,
+        currency: s.currency,
+        available: s.available,
+        variants: ((s.snapshot && s.snapshot.variants) || []).map(v => ({
+          variant_id: v.id, title: v.title, price: v.price, seller_domain: v.seller_domain, available: v.available,
+        })),
+      }))
+      if (!results.length) {
+        return JSON.stringify({
+          error: 'No cached products match "' + keyword + '". Search the catalog first (search_products), then retry — the results are stored in the DB.',
+          cached_count: index.length,
+        })
+      }
+      return JSON.stringify({ query: keyword, results, count: results.length })
     }
     case 'get_user_profile':
       return JSON.stringify(db.getProfile(userId))

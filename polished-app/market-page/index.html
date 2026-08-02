@@ -211,8 +211,8 @@ function renderCheckoutCard(view) {
   inner += `<div class="checkout-total">${money(q.final_price?.amount, p.currency)}</div>`
   if (view.status === 'quote_expired') {
     inner += `<div class="checkout-warning">The quote expired. Ask the agent for a fresh quote.</div>`
-  } else if (view.status === 'quote_failed' || view.status === 'payment_session_failed') {
-    inner += `<div class="checkout-warning">${escapeHtml(view.error?.message || 'Checkout could not be prepared.')}</div>`
+  } else if (view.status === 'quote_failed' || view.status === 'payment_session_failed' || view.status === 'payment_failed' || view.status === 'checkout_unknown') {
+    inner += `<div class="checkout-warning">The checkout could not be completed. Please try again.</div>`
   } else if (view.status === 'paid') {
     inner += `<div class="checkout-note">✅ Paid — order ${escapeHtml(view.order_id || 'placed')}</div>`
   } else if (view.can_confirm) {
@@ -241,13 +241,18 @@ async function confirmCheckout(attemptId, card) {
       pravaWin = window.open(d.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
       if (pravaWin) pravaWin.focus()
       pollReconcile(attemptId, card)
+    } else if (d.status === 'awaiting_confirmation') {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
+      renderCheckoutCard(d)
     } else {
+      // Terminal/failed state — refresh the card so it shows the friendly state,
+      // and surface only a brief user-facing note (technical detail stays model-side).
       if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
       renderCheckoutCard(d)
     }
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
-    addMsg('error', 'Confirm failed: ' + e.message)
+    addToolEvent('⚠️ Could not open the approval page. Try again.')
   }
 }
 
@@ -272,7 +277,7 @@ async function pollReconcile(attemptId, card) {
       // Terminal failure or expired quote
       if (d.status === 'payment_failed' || d.status === 'quote_expired' || d.status === 'checkout_unknown') {
         renderCheckoutCard(d)
-        if (d.error) addMsg('error', d.error.message || 'Checkout could not be completed.')
+        addToolEvent('⚠️ ' + (d.status === 'quote_expired' ? 'The quote expired — ask for a fresh one.' : 'That checkout could not be completed. You can try again.'))
         return
       }
     } catch (e) { /* retry */ }
@@ -283,11 +288,17 @@ async function pollReconcile(attemptId, card) {
 function handlePravaResult(data) {
   const r = data.result
   if (!r || typeof r !== 'object') return
+  // The model's prava_checkout returns either a checkout attempt (render the card)
+  // or a transient error. Transient errors are for the model's context only — do
+  // NOT surface raw error strings to the user; keep the chat clean.
   if (r.status && r.attempt_id) {
     renderCheckoutCard(r)
     return
   }
-  if (r.error) addMsg('error', r.error)
+  if (r.error && r.available && Array.isArray(r.available)) {
+    // The model got a cache-miss with a recovery list — that's for the model.
+    addToolEvent('⏳ The agent is recovering the exact product details…')
+  }
 }
 
 addMsg('assistant', 'Hello! I\'m your reasoning & personalizing commerce agent.\n\nI can research products across the Shopify catalog, apply your personal profile, verify claims, and help you decide. Ask me anything — e.g. "find me trail running shoes under $150" or "is this gadget right for me in Singapore?"')
