@@ -55,6 +55,58 @@ async function handle(req, res) {
     return ok(res, oneTime)
   }
 
+  // ── Create a mandate (setup session → passkey approval → standing mandate) ──
+  if (pathname === '/api/mandate/create' && method === 'POST') {
+    const b = await readBody(req)
+    const mandate = {
+      intent: 'mandate_setup',
+      recurring_frequency: b.recurring_frequency || 'one_time',
+      merchant_scope: b.merchant_scope || 'listed',
+      max_charges: b.max_charges ?? 10,
+    }
+    if (b.valid_until) mandate.valid_until = b.valid_until
+    const amount = b.amount || '10.00'
+    const currency = b.currency || 'USD'
+    const r = await prava.createSession({
+      totalAmount: amount,
+      currency,
+      cardId: b.card_id || null,
+      description: b.description || null,
+      mandate,
+      merchant: {
+        name: cfg.merchant.name,
+        url: cfg.merchant.url,
+        country_code_iso2: cfg.merchant.country,
+        ...(b.merchant_category_code ? { category_code: b.merchant_category_code } : {}),
+        ...(b.merchant_category ? { category: b.merchant_category } : {}),
+      },
+      product: b.product_id ? [{ description: b.description || 'Order', unit_price: amount, quantity: b.quantity || 1, product_id: b.product_id }]
+        : [{ description: b.description || 'Order', unit_price: amount, quantity: b.quantity || 1 }],
+      userPhone: b.user_phone || null,
+      userCountry: b.user_country_code_iso2 || null,
+      externalOrderRef: b.external_order_ref || null,
+      callbackUrl: b.callback_url || null,
+      effectiveUntilMinutes: b.effective_until_minutes || null,
+      vaultRefId: b.vault_ref_id || null,
+    })
+    if (r.success) {
+      db.addTransaction({
+        txn_id: 'mandate_' + Date.now(),
+        user_id: cfg.customerId,
+        type: 'mandate_charge',
+        merchant: cfg.merchant.name,
+        description: 'Mandate setup: ' + (b.recurring_frequency || 'one_time'),
+        amount,
+        currency,
+        status: 'PENDING',
+        card_last4: null,
+        source: 'local',
+        created_at: new Date().toISOString(),
+      })
+    }
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
   // ── Recurrent mandates (subscriptions) ──
   // Recurring frequency != one_time and standing. Includes their charge history.
   if (pathname === '/api/subscriptions' && method === 'GET') {

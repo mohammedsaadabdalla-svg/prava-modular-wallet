@@ -62,6 +62,15 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 .muted{color:#5a6270}
 .loading{color:#8b93a1;font-size:13px;padding:16px 20px}
 .mono{font-family:'SF Mono',monospace}
+.mf{display:none;padding:16px 20px;border-top:1px solid #232b3a;background:#10151d}
+.mf.open{display:block}
+.mf-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:640px){.mf-grid{grid-template-columns:1fr}}
+.mf label{display:block;font-size:11px;font-weight:600;color:#8b93a1;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.4px}
+.mf label .opt{color:#5a6270;font-weight:400;text-transform:none}
+.mf input,.mf select{width:100%;padding:8px 10px;border-radius:8px;border:1px solid #2c3444;background:#0d1117;color:#e6e8eb;font-size:13px;margin-bottom:10px}
+.mf input:focus,.mf select:focus{outline:none;border-color:#8ab4ff}
+.mf .disclaimer{font-size:11px;color:#f0c96b;background:#3d3418;border:1px solid #6b5a1e;border-radius:8px;padding:8px 10px;margin:8px 0;line-height:1.5}
 #bottom-nav{position:fixed;bottom:0;left:0;right:0;display:flex;border-top:1px solid #232b3a;background:#151b25;z-index:50}
 #bottom-nav a{flex:1;text-align:center;padding:14px;font-size:13px;font-weight:600;text-decoration:none;color:#8b93a1}
 #bottom-nav a.active{color:#8ab4ff;background:#1b3a6b}
@@ -110,7 +119,40 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 
   <div class="panel" id="pnl-mandates">
     <div class="panel-h"><h2>Mandates</h2><span class="cnt" id="cnt-mandates">0</span></div>
-    <div class="actions"><span class="muted" style="align-self:center;font-size:12px">one-time authorizations — recurrent ones are listed under Subscriptions</span></div>
+    <div class="actions">
+      <button class="act" id="mandate-add">+ Create Mandate</button>
+      <button class="act" id="mandate-default">⚡ Fill Defaults</button>
+      <span class="muted" style="align-self:center;font-size:12px">one-time authorizations — recurrent ones are listed under Subscriptions</span>
+      <span id="mandate-msg" class="muted" style="align-self:center;font-size:12px"></span>
+    </div>
+    <div class="mf" id="mandate-form">
+      <div class="mf-grid">
+        <div><label>Amount <span class="opt">*</span></label><input id="mf-amount" value="10.00" placeholder="10.00"></div>
+        <div><label>Currency <span class="opt">*</span></label><input id="mf-currency" value="USD" placeholder="USD"></div>
+        <div><label>Recurring Frequency</label>
+          <select id="mf-frequency"><option value="monthly" selected>monthly</option><option value="one_time">one_time</option><option value="weekly">weekly</option><option value="yearly">yearly</option></select>
+        </div>
+        <div><label>Merchant Scope</label>
+          <select id="mf-scope"><option value="listed" selected>listed</option><option value="any">any</option></select>
+        </div>
+        <div><label>Max Charges <span class="opt">optional</span></label><input id="mf-max" type="number" min="1" value="10"></div>
+        <div><label>Valid Until <span class="opt">optional</span></label><input id="mf-valid" type="datetime-local"></div>
+        <div><label>Card ID <span class="opt">optional</span></label><input id="mf-card" placeholder="card_xxx"></div>
+        <div><label>Vault Ref ID <span class="opt">optional</span></label><input id="mf-vault" placeholder="uuid"></div>
+        <div><label>User Phone <span class="opt">optional</span></label><input id="mf-phone" placeholder="+12025550123"></div>
+        <div><label>User Country <span class="opt">optional</span></label><input id="mf-ucountry" maxlength="2" placeholder="US"></div>
+        <div><label>External Order Ref <span class="opt">optional</span></label><input id="mf-orderref" placeholder="ord_myref_123"></div>
+        <div><label>Description <span class="opt">optional</span></label><input id="mf-desc" placeholder="Monthly subscription"></div>
+        <div><label>Callback URL <span class="opt">optional</span></label><input id="mf-callback" placeholder="https://example.com/callback"></div>
+        <div><label>Effective Until Minutes <span class="opt">optional</span></label><input id="mf-eff" type="number" min="1" placeholder="15"></div>
+        <div><label>Product ID <span class="opt">optional</span></label><input id="mf-prodid" placeholder="sku_123"></div>
+        <div><label>Product Quantity <span class="opt">optional</span></label><input id="mf-qty" type="number" min="1" value="1"></div>
+        <div><label>Merchant Category Code <span class="opt">optional</span></label><input id="mf-mcc" maxlength="10" placeholder="5734"></div>
+        <div><label>Merchant Category <span class="opt">optional</span></label><input id="mf-mcat" placeholder="Software Services"></div>
+      </div>
+      <div class="disclaimer">⚠️ <b>one_time</b> mandates are clamped to 7 days regardless of valid_until. Recurring horizons: monthly = 2 years · weekly = 1 year · yearly = 5 years.</div>
+      <div><button class="act" id="mandate-submit" style="background:#0f5f99;color:#fff;border-color:#4f99cc">+ Create Mandate</button></div>
+    </div>
     <div id="mandates-body"><div class="loading">Loading mandates…</div></div>
   </div>
 
@@ -250,6 +292,60 @@ async function loadMandates() {
       </div>`).join('')
   } catch (e) { $('mandates-body').innerHTML = `<div class="empty">Failed to load mandates: ${escapeHtml(e.message)}</div>` }
 }
+
+// Create a new mandate — full form → Prava approval popup (passkey) → reload.
+$('mandate-add').addEventListener('click', () => {
+  const f = $('mandate-form')
+  f.classList.toggle('open')
+  if (f.classList.contains('open')) $('mandate-msg').textContent = ''
+})
+$('mandate-default').addEventListener('click', () => {
+  $('mf-amount').value = '10.00'; $('mf-currency').value = 'USD'
+  $('mf-frequency').value = 'monthly'; $('mf-scope').value = 'listed'
+  $('mf-max').value = '10'; $('mf-valid').value = ''; $('mf-card').value = ''
+  $('mf-vault').value = ''; $('mf-phone').value = ''; $('mf-ucountry').value = ''
+  $('mf-orderref').value = ''; $('mf-desc').value = ''; $('mf-callback').value = ''
+  $('mf-eff').value = ''; $('mf-prodid').value = ''; $('mf-qty').value = '1'
+  $('mf-mcc').value = ''; $('mf-mcat').value = ''
+  $('mandate-msg').textContent = 'Defaults loaded.'
+})
+$('mandate-submit').addEventListener('click', async () => {
+  const body = {
+    amount: $('mf-amount').value || null,
+    currency: $('mf-currency').value || 'USD',
+    recurring_frequency: $('mf-frequency').value,
+    merchant_scope: $('mf-scope').value,
+    max_charges: $('mf-max').value ? Number($('mf-max').value) : null,
+    valid_until: $('mf-valid').value || null,
+    card_id: $('mf-card').value || null,
+    vault_ref_id: $('mf-vault').value || null,
+    user_phone: $('mf-phone').value || null,
+    user_country_code_iso2: $('mf-ucountry').value || null,
+    external_order_ref: $('mf-orderref').value || null,
+    description: $('mf-desc').value || null,
+    callback_url: $('mf-callback').value || null,
+    effective_until_minutes: $('mf-eff').value ? Number($('mf-eff').value) : null,
+    product_id: $('mf-prodid').value || null,
+    quantity: $('mf-qty').value ? Number($('mf-qty').value) : null,
+    merchant_category_code: $('mf-mcc').value || null,
+    merchant_category: $('mf-mcat').value || null,
+  }
+  $('mandate-msg').textContent = 'Creating mandate setup session…'
+  try {
+    const r = await fetch('/api/mandate/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const d = await r.json()
+    if (!d.session_id) { $('mandate-msg').textContent = 'Error: ' + (d.error || 'Failed'); return }
+    const url = new URL(d.iframe_url)
+    url.searchParams.set('session_token', d.session_token)
+    window.open(url.toString(), 'pravaMandate', 'width=500,height=750,scrollbars=yes,resizable=yes')
+    $('mandate-msg').textContent = 'Session created — approve with passkey. OTP: 456789 if asked.'
+    setTimeout(() => { $('mandate-msg').textContent = ''; loadMandates(); loadSubs() }, 12000)
+  } catch (e) { $('mandate-msg').textContent = 'Error: ' + e.message }
+})
 
 // ── Subscriptions ──
 async function loadSubs() {

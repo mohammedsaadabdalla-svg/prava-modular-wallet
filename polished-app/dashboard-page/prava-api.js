@@ -51,7 +51,11 @@ export async function createEnrollSession() {
 }
 
 // ── Payment sessions (checkout) ────────────────────────────
-export async function createSession({ totalAmount, currency = 'USD', merchant, product, description = null, cardId = null }) {
+export async function createSession({
+  totalAmount, currency = 'USD', merchant, product, description = null, cardId = null,
+  mandate = null, userPhone = null, userCountry = null, externalOrderRef = null,
+  callbackUrl = null, effectiveUntilMinutes = null, vaultRefId = null,
+}) {
   const payload = {
     user_id: cfg.customerId,
     user_email: cfg.customerEmail,
@@ -64,6 +68,13 @@ export async function createSession({ totalAmount, currency = 'USD', merchant, p
     }],
   }
   if (cardId) payload.card = { card_id: cardId }
+  else if (vaultRefId) payload.card = { vault_ref_id: vaultRefId }
+  if (userPhone) payload.user_phone = userPhone
+  if (userCountry) payload.user_country_code_iso2 = userCountry
+  if (externalOrderRef) payload.external_order_ref = externalOrderRef
+  if (callbackUrl) payload.callback_url = callbackUrl
+  if (effectiveUntilMinutes) payload.purchase_context[0].effective_until_minutes = effectiveUntilMinutes
+  if (mandate) payload.mandate_setup = mandate
   const r = await apiReq('POST', '/v1/sessions', payload)
   if (r.status !== 201) return { success: false, error: r.body?.error?.message || `Failed to create session (${r.status})` }
   return { success: true, data: r.body }
