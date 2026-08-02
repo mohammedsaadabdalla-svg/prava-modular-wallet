@@ -29,6 +29,8 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 .row{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid #1a2130}
 .row:last-child{border-bottom:none}
 .row:hover{background:#18202d}
+.row.swipeable{cursor:grab;transition:opacity .25s,transform .15s}
+.row.swipeable:active{cursor:grabbing}
 .ic{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
 .ic.blue{background:#1b3a6b;color:#7fb0ff}
 .ic.green{background:#153528;color:#4fd187}
@@ -275,22 +277,62 @@ $('card-refresh').addEventListener('click', () => { $('card-msg').textContent = 
 // ── Mandates ──
 async function loadMandates() {
   try {
-    const res = await fetch('/api/mandates'); const mandates = await res.json()
+    const res = await fetch('/api/mandates'); let mandates = await res.json()
     const body = $('mandates-body'); const cnt = $('cnt-mandates')
+    // Swept mandates (cancelled/expired/consumed) are hidden permanently via localStorage.
+    const swept = new Set(JSON.parse(localStorage.getItem('sweptMandates') || '[]'))
+    const terminal = m => ['cancelled', 'expired', 'consumed'].includes(m.status)
+    mandates = mandates.filter(m => !(terminal(m) && swept.has(m.id)))
     cnt.textContent = mandates.length
     const active = mandates.filter(m => m.status === 'active' || m.status === 'paused')
     $('s-mandates').textContent = active.length
-    if (!mandates.length) { body.innerHTML = '<div class="empty">No one-time mandates. Recurrent ones are listed under Subscriptions.</div>'; return }
+    if (!mandates.length) { body.innerHTML = `<div class="empty">No one-time mandates. Recurrent ones are listed under Subscriptions.</div>`; return }
     body.innerHTML = mandates.map(m => `
-      <div class="row">
+      <div class="row ${terminal(m) ? 'swipeable' : ''}" data-id="${m.id}" data-terminal="${terminal(m)}">
         ${iconFor('mandate', m.status)}
         <div class="ri">
           <div class="t">${escapeHtml(m.merchantName || 'Merchant')} <span style="font-size:11px;color:#5a6270">${escapeHtml(m.recurringFrequency || '')}</span></div>
-          <div class="d">Approved ${fmtMoney(m.approvedAmount, m.currency)} · Remaining ${fmtMoney(m.remaining, m.currency)} · Renews ${fmtDate(m.renewsAt)} · ${m.chargeCount || 0} charge${m.chargeCount === 1 ? '' : 's'}</div>
+          <div class="d">Approved ${fmtMoney(m.approvedAmount, m.currency)} · Remaining ${fmtMoney(m.remaining, m.currency)} · Renews ${fmtDate(m.renewsAt)} · ${m.chargeCount || 0} charge${m.chargeCount === 1 ? '' : 's'}${terminal(m) ? ' · <em style="color:#ff7a75;font-style:normal">swipe to remove</em>' : ''}</div>
         </div>
         <div class="amt">${badge(m.status)}</div>
       </div>`).join('')
+    attachSwipe(body)
   } catch (e) { $('mandates-body').innerHTML = `<div class="empty">Failed to load mandates: ${escapeHtml(e.message)}</div>` }
+}
+
+// Sweep a single cancelled/expired/consumed mandate: remove it from the list
+// (persisted locally — Prava has no delete-mandate API).
+function sweepMandate(id) {
+  const swept = new Set(JSON.parse(localStorage.getItem('sweptMandates') || '[]'))
+  swept.add(id)
+  localStorage.setItem('sweptMandates', JSON.stringify([...swept]))
+  $('mandate-msg').textContent = 'Mandate removed.'
+  loadMandates(); loadSubs()
+}
+
+// Swipe-to-remove: a cancelled/expired/consumed mandate row can be swiped left or
+// right to sweep it out of the list (mobile-style gesture; mouse drag also works).
+function attachSwipe(container) {
+  container.querySelectorAll('.row.swipeable').forEach(row => {
+    if (row._swipe) return
+    row._swipe = true
+    let startX = null, startY = null, startTime = 0
+    row.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      startX = e.clientX; startY = e.clientY; startTime = Date.now()
+      row.setPointerCapture(e.pointerId)
+    })
+    row.addEventListener('pointermove', e => {
+      if (startX === null) return
+      const dx = e.clientX - startX
+      const dy = e.clientY - startY
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        sweepMandate(row.dataset.id)
+        startX = null
+      }
+    })
+    row.addEventListener('pointerup', () => { startX = null })
+  })
 }
 
 // Create a new mandate — full form → Prava approval popup (passkey) → reload.
@@ -350,23 +392,30 @@ $('mandate-submit').addEventListener('click', async () => {
 // ── Subscriptions ──
 async function loadSubs() {
   try {
-    const res = await fetch('/api/subscriptions'); const subs = await res.json()
+    const res = await fetch('/api/subscriptions'); let subs = await res.json()
     const body = $('subs-body'); const cnt = $('cnt-subs')
+    // Sweep: hide terminal (cancelled/expired/consumed) subscriptions too.
+    const swept = new Set(JSON.parse(localStorage.getItem('sweptMandates') || '[]'))
+    subs = subs.filter(m => !(['cancelled', 'expired', 'consumed'].includes(m.status) && swept.has(m.id)))
     cnt.textContent = subs.length
     $('s-subs').textContent = subs.filter(s => s.status === 'active').length
     if (!subs.length) { body.innerHTML = '<div class="empty">No subscriptions yet. Create a recurring mandate to see it here.</div>'; return }
-    body.innerHTML = subs.map(m => `
-      <div class="row">
+    body.innerHTML = subs.map(m => {
+      const term = ['cancelled', 'expired', 'consumed'].includes(m.status)
+      return `
+      <div class="row ${term ? 'swipeable' : ''}" data-id="${m.id}" data-terminal="${term}">
         <div class="ic purple">↻</div>
         <div class="ri">
           <div class="t">${escapeHtml(m.merchantName || 'Merchant')}</div>
-          <div class="d">${escapeHtml(m.recurringFrequency || 'recurring')} · ${fmtMoney(m.approvedAmount, m.currency)}/cycle · Next renewal ${fmtDate(m.renewsAt)} · Spent ${fmtMoney(m.spent, m.currency)}</div>
+          <div class="d">${escapeHtml(m.recurringFrequency || 'recurring')} · ${fmtMoney(m.approvedAmount, m.currency)}/cycle · Next renewal ${fmtDate(m.renewsAt)} · Spent ${fmtMoney(m.spent, m.currency)}${term ? ' · <em style="color:#ff7a75;font-style:normal">swipe to remove</em>' : ''}</div>
         </div>
         <div class="amt">
           ${badge(m.status)}
           <div class="s">${m.chargeCount || 0} charges</div>
         </div>
-      </div>`).join('')
+      </div>`
+    }).join('')
+    attachSwipe(body)
   } catch (e) { $('subs-body').innerHTML = `<div class="empty">Failed to load subscriptions: ${escapeHtml(e.message)}</div>` }
 }
 
