@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prava Wallet — Dashboard</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:#0e1117;color:#e6e8eb;min-height:100vh}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:8px}
+h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
+.brand{color:#8ab4ff}
+.sub{color:#8b93a1;font-size:13px}
+.hdr-right{text-align:right}
+#clock{font-size:13px;color:#8b93a1;font-variant-numeric:tabular-nums}
+#refresh{background:#1f2633;border:1px solid #2c3444;color:#8ab4ff;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+#refresh:hover{border-color:#8ab4ff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:20px 0}
+.stat{background:#151b25;border:1px solid #232b3a;border-radius:14px;padding:16px}
+.stat .v{font-size:24px;font-weight:700;margin-top:4px}
+.stat .l{font-size:12px;color:#8b93a1;text-transform:uppercase;letter-spacing:0.5px}
+.stat .hint{font-size:11px;color:#5a6270;margin-top:6px}
+.panel{background:#151b25;border:1px solid #232b3a;border-radius:16px;margin-top:18px;overflow:hidden}
+.panel-h{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #232b3a}
+.panel-h h2{font-size:15px;font-weight:600}
+.panel-h .cnt{background:#1f2633;color:#8b93a1;font-size:12px;padding:2px 10px;border-radius:999px}
+.empty{padding:28px;color:#5a6270;font-size:13px;text-align:center}
+.row{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid #1a2130}
+.row:last-child{border-bottom:none}
+.row:hover{background:#18202d}
+.ic{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
+.ic.blue{background:#1b3a6b;color:#7fb0ff}
+.ic.green{background:#153528;color:#4fd187}
+.ic.red{background:#3d1f1f;color:#ff7a75}
+.ic.purple{background:#2c2340;color:#b39dff}
+.ri{flex:1;min-width:0}
+.ri .t{font-size:14px;font-weight:500}
+.ri .d{font-size:12px;color:#8b93a1;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.amt{text-align:right;flex:none}
+.amt .a{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.amt .a.neg{color:#ff7a75}
+.amt .a.pos{color:#4fd187}
+.amt .s{font-size:11px;color:#8b93a1;margin-top:2px}
+.badge{font-size:11px;padding:2px 8px;border-radius:6px;white-space:nowrap;font-weight:500}
+.badge.active{background:#153528;color:#4fd187}
+.badge.paused{background:#3d3418;color:#f0c96b}
+.badge.cancelled,.badge.declined,.badge.failed{background:#3d1f1f;color:#ff7a75}
+.badge.pending,.badge.expired{background:#2c2340;color:#b39dff}
+.badge.one_time,.badge.approved{background:#1b3a6b;color:#7fb0ff}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;padding:18px 20px}
+.card{background:linear-gradient(135deg,#1b3a6b,#0f2038);border:1px solid #2c4a7a;border-radius:16px;padding:18px;position:relative;overflow:hidden}
+.card::after{content:'';position:absolute;top:-40px;right:-40px;width:140px;height:140px;background:radial-gradient(circle,rgba(143,180,255,0.18),transparent 70%)}
+.card .brand{font-size:13px;color:#8ab4ff;font-weight:600;text-transform:uppercase;letter-spacing:0.5px}
+.card .num{font-size:16px;letter-spacing:2px;color:#fff;margin:14px 0 8px;font-variant-numeric:tabular-nums}
+.card .meta{font-size:11px;color:#9fb8d8;display:flex;justify-content:space-between}
+.card .def{margin-top:10px;font-size:10px;background:rgba(138,180,255,0.15);color:#8ab4ff;display:inline-block;padding:2px 8px;border-radius:999px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 18px}
+.act{border-radius:8px;border:1px solid #2c3444;background:#1f2633;color:#e6e8eb;padding:6px 14px;font-size:12px;cursor:pointer}
+.act:hover{border-color:#8ab4ff;color:#8ab4ff}
+.act.danger:hover{border-color:#ff7a75;color:#ff7a75}
+.muted{color:#5a6270}
+.loading{color:#8b93a1;font-size:13px;padding:16px 20px}
+@media(max-width:640px){.wrap{padding:20px 14px}.hdr-right{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Prava <span class="brand">Wallet</span></h1>
+      <div class="sub">Your cards, mandates and payments at a glance</div>
+    </div>
+    <div class="hdr-right">
+      <div id="clock"></div>
+      <div><button id="refresh">↻ Refresh</button></div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="stat"><div class="l">Enrolled Cards</div><div class="v" id="s-cards">–</div><div class="hint">active cards in wallet</div></div>
+    <div class="stat"><div class="l">Active Mandates</div><div class="v" id="s-mandates">–</div><div class="hint">standing authorizations</div></div>
+    <div class="stat"><div class="l">Subscriptions</div><div class="v" id="s-subs">–</div><div class="hint">recurring mandates</div></div>
+  </div>
+
+  <div class="panel" id="pnl-cards">
+    <div class="panel-h"><h2>Cards Enrolled (Wallet)</h2><span class="cnt" id="cnt-cards">0</span></div>
+    <div id="cards-body"><div class="loading">Loading cards…</div></div>
+  </div>
+
+  <div class="panel" id="pnl-subscriptions">
+    <div class="panel-h"><h2>Recurrent Mandates (Subscriptions)</h2><span class="cnt" id="cnt-subs">0</span></div>
+    <div id="subs-body"><div class="loading">Loading subscriptions…</div></div>
+  </div>
+
+  <div class="panel" id="pnl-mandates">
+    <div class="panel-h"><h2>Mandates</h2><span class="cnt" id="cnt-mandates">0</span></div>
+    <div id="mandates-body"><div class="loading">Loading mandates…</div></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+
+function fmtMoney(v, cur) {
+  if (v === null || v === undefined || v === '') return '–'
+  const n = Number(v)
+  if (isNaN(n)) return String(v)
+  const c = cur || 'USD'
+  try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: c, minimumFractionDigits: 2 }).format(n) }
+  catch { return `${c} ${n.toFixed(2)}` }
+}
+
+function fmtDate(iso) {
+  if (!iso) return '–'
+  const d = new Date(iso)
+  if (isNaN(d)) return '–'
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function badge(status) {
+  const s = (status || '').toLowerCase()
+  const map = {
+    active: 'active', approved: 'approved', paused: 'paused', cancelled: 'cancelled',
+    declined: 'declined', failed: 'failed', expired: 'expired', pending: 'pending',
+    one_time: 'one_time', renewed: 'approved', created: 'active', completed: 'approved',
+  }
+  const cls = map[s] || 'pending'
+  const label = (status || '–').toUpperCase()
+  return `<span class="badge ${cls}">${label}</span>`
+}
+
+function iconFor(type, status) {
+  const s = (status || '').toLowerCase()
+  if (s === 'declined' || s === 'failed') return '<div class="ic red">✕</div>'
+  if (type === 'mandate_charge') return '<div class="ic purple">↻</div>'
+  if (type === 'card_enroll') return '<div class="ic green">💳</div>'
+  return '<div class="ic blue">→</div>'
+}
+
+// ── Cards ──
+async function loadCards() {
+  try {
+    const res = await fetch('/api/cards'); const cards = await res.json()
+    const body = $('cards-body'); const cnt = $('cnt-cards')
+    $('s-cards').textContent = cards.length
+    cnt.textContent = cards.length
+    if (!cards.length) { body.innerHTML = '<div class="empty">No cards enrolled yet.</div>'; return }
+    body.innerHTML = `<div class="card-grid">` + cards.map(c => `
+      <div class="card">
+        <div class="brand">${escapeHtml(c.card_brand || 'card')}</div>
+        <div class="num">•••• ${c.card_last4 || '••••'}</div>
+        <div class="meta"><span>EXP ${c.card_exp_month || '··'}/${String(c.card_exp_year || '··').slice(2)}</span><span>${c.status || 'active'}</span></div>
+        ${c.is_default ? '<div class="def">DEFAULT</div>' : ''}
+      </div>`).join('') + `</div>`
+  } catch (e) { $('cards-body').innerHTML = `<div class="empty">Failed to load cards: ${escapeHtml(e.message)}</div>` }
+}
+
+// ── Mandates ──
+async function loadMandates() {
+  try {
+    const res = await fetch('/api/mandates'); const mandates = await res.json()
+    const body = $('mandates-body'); const cnt = $('cnt-mandates')
+    cnt.textContent = mandates.length
+    const active = mandates.filter(m => m.status === 'active' || m.status === 'paused')
+    $('s-mandates').textContent = active.length
+    if (!mandates.length) { body.innerHTML = '<div class="empty">No mandates found.</div>'; return }
+    body.innerHTML = mandates.map(m => `
+      <div class="row">
+        ${iconFor('mandate', m.status)}
+        <div class="ri">
+          <div class="t">${escapeHtml(m.merchantName || 'Merchant')} <span style="font-size:11px;color:#5a6270">${escapeHtml(m.recurringFrequency || '')}</span></div>
+          <div class="d">Approved ${fmtMoney(m.approvedAmount, m.currency)} · Remaining ${fmtMoney(m.remaining, m.currency)} · Renews ${fmtDate(m.renewsAt)} · ${m.chargeCount || 0} charge${m.chargeCount === 1 ? '' : 's'}</div>
+        </div>
+        <div class="amt">${badge(m.status)}</div>
+      </div>`).join('')
+  } catch (e) { $('mandates-body').innerHTML = `<div class="empty">Failed to load mandates: ${escapeHtml(e.message)}</div>` }
+}
+
+// ── Subscriptions ──
+async function loadSubs() {
+  try {
+    const res = await fetch('/api/subscriptions'); const subs = await res.json()
+    const body = $('subs-body'); const cnt = $('cnt-subs')
+    cnt.textContent = subs.length
+    $('s-subs').textContent = subs.filter(s => s.status === 'active').length
+    if (!subs.length) { body.innerHTML = '<div class="empty">No subscriptions yet. Create a recurring mandate to see it here.</div>'; return }
+    body.innerHTML = subs.map(m => `
+      <div class="row">
+        <div class="ic purple">↻</div>
+        <div class="ri">
+          <div class="t">${escapeHtml(m.merchantName || 'Merchant')}</div>
+          <div class="d">${escapeHtml(m.recurringFrequency || 'recurring')} · ${fmtMoney(m.approvedAmount, m.currency)}/cycle · Next renewal ${fmtDate(m.renewsAt)} · Spent ${fmtMoney(m.spent, m.currency)}</div>
+        </div>
+        <div class="amt">
+          ${badge(m.status)}
+          <div class="s">${m.chargeCount || 0} charges</div>
+        </div>
+      </div>`).join('')
+  } catch (e) { $('subs-body').innerHTML = `<div class="empty">Failed to load subscriptions: ${escapeHtml(e.message)}</div>` }
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+function tick() {
+  $('clock').textContent = new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function refresh() {
+  loadCards(); loadMandates(); loadSubs()
+}
+
+$('refresh').addEventListener('click', refresh)
+setInterval(tick, 1000); tick()
+refresh()
+</script>
+</body>
+</html>
