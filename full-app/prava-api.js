@@ -7,15 +7,20 @@ import cfg from './config.js'
 export function apiReq(method, urlPath, body) {
   return new Promise((resolve) => {
     const url = new URL(urlPath, cfg.apiBase)
+    const headers = {
+      'Authorization': 'Bearer ' + cfg.secretKey,
+    }
+    // Only set Content-Type when there is a body — the API rejects an empty
+    // JSON body on POST (e.g. mandate lifecycle cancel/pause/resume).
+    if (body !== undefined && body !== null) {
+      headers['Content-Type'] = 'application/json'
+    }
     const opts = {
       method,
       hostname: url.hostname,
       port: url.port,
       path: url.pathname + url.search,
-      headers: {
-        'Authorization': 'Bearer ' + cfg.secretKey,
-        'Content-Type': 'application/json',
-      },
+      headers,
     }
     const req = https.request(opts, (res) => {
       let data = ''
@@ -26,7 +31,7 @@ export function apiReq(method, urlPath, body) {
       })
     })
     req.on('error', (err) => resolve({ status: 0, error: err.message }))
-    if (body) req.write(JSON.stringify(body))
+    if (body !== undefined && body !== null) req.write(JSON.stringify(body))
     req.end()
   })
 }
