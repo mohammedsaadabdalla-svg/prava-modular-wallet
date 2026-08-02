@@ -28,7 +28,9 @@ function serveMarketPage(req, res) {
   }
   if ((pathname === '/api/chat' && req.method === 'POST') ||
       (pathname === '/api/models' && req.method === 'GET') ||
-      (pathname === '/api/prava/checkout/complete' && req.method === 'POST')) {
+      (pathname === '/api/prava/checkout/complete' && req.method === 'POST') ||
+      (pathname === '/api/prava/checkout/attempts/active' && req.method === 'GET') ||
+      /^\/api\/prava\/checkout\/attempts\/[^/]+(?:\/(confirm|reconcile))?$/.test(pathname)) {
     marketHandle(req, res)
     return true
   }

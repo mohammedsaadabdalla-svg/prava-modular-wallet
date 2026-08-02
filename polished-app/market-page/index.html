@@ -172,51 +172,122 @@ async function send() {
   }
 }
 
-// When prava_checkout returns an approval_url, auto-open it and poll until paid.
+// ── Durable checkout (state machine): quote → user confirm → approve → paid ──
 let pravaWin = null
-let pravaPolling = false
-async function handlePravaResult(data) {
-  const r = data.result
-  if (!r || typeof r !== 'object') return
-  if (r.status === 'awaiting_approval' && r.approval_url && !pravaPolling) {
-    addToolEvent('⏳ Opening Prava approval page — approve with your passkey/OTP.')
-    pravaWin = window.open(r.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
-    if (pravaWin) pravaWin.focus()
-    pravaPolling = true
-    pollComplete(r.session_id, r.checkout_session_id)
-  } else if (r.status === 'awaiting_approval') {
-    addToolEvent('⏳ Waiting for your passkey approval…')
-  } else if (r.status === 'paid') {
-    addMsg('assistant', '✅ Purchase complete — order ' + (r.order_id || 'placed') + (r.amount ? ' (' + JSON.stringify(r.amount) + ')' : '') + '.')
-    if (pravaWin && !pravaWin.closed) { pravaWin.close(); pravaWin = null }
-  } else if (r.error) {
-    addMsg('error', r.error)
+
+function money(v, cur) {
+  if (v === null || v === undefined || v === '') return '—'
+  const n = Number(v)
+  if (isNaN(n)) return String(v)
+  const c = cur || 'USD'
+  try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: c, minimumFractionDigits: 2 }).format(n) }
+  catch { return `${c} ${n.toFixed(2)}` }
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+// The model's prava_checkout returns a quote (awaiting_confirmation). Show a card
+// with the merchant/item/total and a Confirm button. Only the user advances it.
+function renderCheckoutCard(view) {
+  const card = document.createElement('div')
+  card.className = 'checkout-card'
+  const p = view.product || {}
+  const q = view.quote || {}
+  const opts = (p.options || []).join(', ')
+  const breakdown = q.price_breakdown
+  const parts = []
+  if (breakdown) {
+    const cents = n => (n / 100).toFixed(2)
+    if (breakdown.subtotal_cents != null) parts.push('subtotal ' + money(cents(breakdown.subtotal_cents), p.currency))
+    if (breakdown.shipping_cents != null) parts.push('shipping ' + money(cents(breakdown.shipping_cents), p.currency))
+    if (breakdown.tax_cents != null) parts.push('tax ' + money(cents(breakdown.tax_cents), p.currency))
+  }
+  let inner = `<h3>Confirm purchase</h3>`
+  inner += `<div class="checkout-detail"><b>${escapeHtml(p.title || '')}</b>${opts ? ' — ' + escapeHtml(opts) : ''}</div>`
+  inner += `<div class="checkout-detail">Seller: ${escapeHtml(p.seller || p.seller_domain || '')}${p.quantity ? ' · Qty ' + p.quantity : ''}</div>`
+  if (parts.length) inner += `<div class="checkout-detail">${parts.join(' + ')}</div>`
+  inner += `<div class="checkout-total">${money(q.final_price?.amount, p.currency)}</div>`
+  if (view.status === 'quote_expired') {
+    inner += `<div class="checkout-warning">The quote expired. Ask the agent for a fresh quote.</div>`
+  } else if (view.status === 'quote_failed' || view.status === 'payment_session_failed') {
+    inner += `<div class="checkout-warning">${escapeHtml(view.error?.message || 'Checkout could not be prepared.')}</div>`
+  } else if (view.status === 'paid') {
+    inner += `<div class="checkout-note">✅ Paid — order ${escapeHtml(view.order_id || 'placed')}</div>`
+  } else if (view.can_confirm) {
+    inner += `<div class="checkout-actions"><button id="confirm-btn">Confirm & Pay ${money(q.final_price?.amount, p.currency)}</button></div>`
+    inner += `<div class="checkout-note">Confirming opens your passkey approval page. Only you can authorize the charge.</div>`
+  } else if (view.status === 'awaiting_approval') {
+    inner += `<div class="checkout-note">⏳ Waiting for your passkey approval in the popup…</div>`
+  } else if (view.status === 'checkout_in_progress') {
+    inner += `<div class="checkout-note">⏳ Completing the merchant checkout…</div>`
+  }
+  card.innerHTML = inner
+  chatArea.appendChild(card)
+  chatArea.scrollTop = chatArea.scrollHeight
+  const btn = card.querySelector('#confirm-btn')
+  if (btn) btn.addEventListener('click', () => confirmCheckout(view.attempt_id, card))
+}
+
+async function confirmCheckout(attemptId, card) {
+  const btn = card.querySelector('#confirm-btn')
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening approval…' }
+  try {
+    const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/confirm', { method: 'POST' })
+    const d = await res.json()
+    if (d.approval_url) {
+      addToolEvent('⏳ Opening Prava approval page — approve with your passkey/OTP.')
+      pravaWin = window.open(d.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
+      if (pravaWin) pravaWin.focus()
+      pollReconcile(attemptId, card)
+    } else {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
+      renderCheckoutCard(d)
+    }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
+    addMsg('error', 'Confirm failed: ' + e.message)
   }
 }
 
-async function pollComplete(sessionId, checkoutSessionId) {
+async function pollReconcile(attemptId, card) {
   let tries = 0
-  while (tries < 40) {
+  while (tries < 45) {
     tries++
     await new Promise(r => setTimeout(r, 3000))
     try {
-      const res = await fetch('/api/prava/checkout/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sessionId, checkout_session_id: checkoutSessionId }),
-      })
+      const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/reconcile', { method: 'POST' })
       const d = await res.json()
       if (d.status === 'paid') {
-        pravaPolling = false
-        handlePravaResult({ result: d })
+        if (pravaWin && !pravaWin.closed) { pravaWin.close(); pravaWin = null }
+        renderCheckoutCard(d)
+        addMsg('assistant', '✅ Purchase complete — order ' + (d.order_id || 'placed') + (d.amount ? ' (' + money(d.amount, d.product?.currency) + ')' : '') + '.')
         return
       }
-      if (d.error) { addMsg('error', d.error); pravaPolling = false; return }
-      addToolEvent('⏳ Awaiting approval…')
+      if (d.status === 'awaiting_approval' || d.status === 'checkout_in_progress' || d.status === 'creating_payment_session') {
+        if (card) card.querySelector('.checkout-note') && (card.querySelector('.checkout-note').textContent = '⏳ Waiting for approval / completing checkout…')
+        continue
+      }
+      // Terminal failure or expired quote
+      if (d.status === 'payment_failed' || d.status === 'quote_expired' || d.status === 'checkout_unknown') {
+        renderCheckoutCard(d)
+        if (d.error) addMsg('error', d.error.message || 'Checkout could not be completed.')
+        return
+      }
     } catch (e) { /* retry */ }
   }
-  pravaPolling = false
-  addMsg('error', 'Timed out waiting for approval. Retry the checkout.')
+  addMsg('error', 'Timed out waiting for checkout. You can reload and check again.')
+}
+
+function handlePravaResult(data) {
+  const r = data.result
+  if (!r || typeof r !== 'object') return
+  if (r.status && r.attempt_id) {
+    renderCheckoutCard(r)
+    return
+  }
+  if (r.error) addMsg('error', r.error)
 }
 
 addMsg('assistant', 'Hello! I\'m your reasoning & personalizing commerce agent.\n\nI can research products across the Shopify catalog, apply your personal profile, verify claims, and help you decide. Ask me anything — e.g. "find me trail running shoes under $150" or "is this gadget right for me in Singapore?"')
