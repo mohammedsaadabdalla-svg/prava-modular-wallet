@@ -99,8 +99,8 @@ $('clear-btn').addEventListener('click', () => {
   addMsg('assistant', 'New session started. How can I help you investigate, compare, or choose something today?')
 })
 
-async function send() {
-  const text = $('input').value.trim()
+async function send(overrideText) {
+  const text = (overrideText !== undefined ? overrideText : $('input').value).trim()
   if (!text || streaming) return
   $('input').value = ''
   addMsg('user', text)
@@ -165,11 +165,50 @@ async function send() {
       case 'agent.state':
         if (data.state === 'loading') addToolEvent('⏳ ' + data.message)
         break
+      case 'agent.interactive':
+        renderInteractive(data)
+        break
       case 'agent.error':
         addMsg('error', data.message)
         break
     }
   }
+}
+
+// ── AG-UI interactive input: render a form the user fills in, then send answers ──
+function renderInteractive(data) {
+  const card = document.createElement('div')
+  card.className = 'checkout-card'
+  card.style.maxWidth = '560px'
+  let inner = `<h3>${escapeHtml(data.question || 'Please provide some information')}</h3>`
+  const fields = Array.isArray(data.fields) ? data.fields : []
+  inner += fields.map((f, i) => {
+    const id = 'ai-' + i
+    const req = f.required ? ' *' : ''
+    if (f.type === 'select') {
+      return `<div class="checkout-detail" style="margin-top:10px"><label for="${id}" style="font-size:12px;color:#8bbedf">${escapeHtml(f.label)}${req}</label><select id="${id}" style="width:100%;padding:8px;margin-top:4px;border-radius:8px;border:1px solid #4f99cc;background:#0d1117;color:#eef9ff;font-size:13px"><option value="">— choose —</option>${(f.options||[]).map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}</select></div>`
+    }
+    return `<div class="checkout-detail" style="margin-top:10px"><label for="${id}" style="font-size:12px;color:#8bbedf">${escapeHtml(f.label)}${req}</label><input id="${id}" type="${f.type === 'number' ? 'number' : f.type === 'email' ? 'email' : 'text'}" style="width:100%;padding:8px;margin-top:4px;border-radius:8px;border:1px solid #4f99cc;background:#0d1117;color:#eef9ff;font-size:13px"></div>`
+  }).join('')
+  inner += `<div class="checkout-actions"><button id="ai-submit">Submit</button></div>`
+  card.innerHTML = inner
+  chatArea.appendChild(card)
+  chatArea.scrollTop = chatArea.scrollHeight
+  card.querySelector('#ai-submit').addEventListener('click', () => {
+    const answers = {}
+    fields.forEach((f, i) => {
+      const el = card.querySelector('#ai-' + i)
+      const val = (el.value || '').trim()
+      if (f.required && !val) { el.focus(); el.style.borderColor = '#ff7a75'; return }
+      answers[f.id] = val
+    })
+    // If all required fields filled, send answers to the agent as a user message.
+    const missing = fields.some(f => f.required && !answers[f.id])
+    if (missing) return
+    const summary = fields.map(f => `${f.label}: ${answers[f.id]}`).join(', ')
+    card.remove()
+    send(summary)
+  })
 }
 
 // ── Durable checkout (state machine): quote → user confirm → approve → paid ──

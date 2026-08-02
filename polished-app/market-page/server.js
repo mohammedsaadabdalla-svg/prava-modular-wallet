@@ -295,6 +295,35 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'ask_user',
+      description: "Ask the user for structured information the checkout needs (e.g. shoe size, shipping country, quantity). Call this INSTEAD of asking in plain text when you need one or more specific values. The app renders an interactive form; the user's answers come back as the next message. Do not continue until the answers arrive.",
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'The question to show the user, e.g. "What shoe size do you need?"' },
+          fields: {
+            type: 'array',
+            description: 'One or more input fields to collect. max 5.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Stable field id, e.g. "size" or "country"' },
+                label: { type: 'string', description: 'Human label shown above the input, e.g. "Shoe size"' },
+                type: { type: 'string', enum: ['text', 'number', 'email', 'select'], default: 'text' },
+                options: { type: 'array', items: { type: 'string' }, description: 'For type=select, the allowed choices.' },
+                required: { type: 'boolean', default: true },
+              },
+              required: ['id', 'label'],
+            },
+          },
+        },
+        required: ['question', 'fields'],
+      },
+    },
+  },
 ]
 
 // ─────────────────────────────────────────────────────────────
@@ -421,6 +450,7 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 - prava_checkout → creates a live, binding quote for one exact cached variant. It never charges. The app—not the model—shows a dedicated final-total confirmation button, creates the payment session, and reconciles the checkout.
 - add_price_monitor → add a product (exact product_id + variant_id + seller_domain from get_product) to the dashboard price monitor so its live price is watched and polled over time.
 - list_price_monitors → list the products currently in the dashboard price monitor.
+- ask_user → when you need specific information from the user (shoe size, shipping country, quantity, budget, etc.), call this instead of asking in plain text. It renders an interactive form; the user's answers arrive as the next message. Do not continue or guess until they answer.
 
 ## Buying with Prava (checkout protocol)
 1. Before a quote, call get_product for the selected product and identify one REAL in-stock variant: seller, color, size, quantity, and variant_id. If size/color is not known, ask; never choose a default for the user.
@@ -989,7 +1019,7 @@ async function handlePravaComplete(req, res) {
   return sendJson(res, result.error && !result.status ? 404 : 200, result)
 }
 
-async function callTool(name, args) {  const userId = args.user_id || 'demo_user'
+async function callTool(name, args, res) {  const userId = args.user_id || 'demo_user'
   switch (name) {
     case 'search_products': {
       const r = await shopify.searchProducts(args.query, {
@@ -1120,6 +1150,30 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
       return handleAddPriceMonitor(args)
     case 'list_price_monitors':
       return handleListPriceMonitors(args)
+    case 'ask_user': {
+      if (!args.question || !Array.isArray(args.fields) || !args.fields.length) {
+        return JSON.stringify({ error: 'ask_user requires question and a non-empty fields array' })
+      }
+      const fields = args.fields.slice(0, 5).map(f => ({
+        id: String(f.id), label: String(f.label),
+        type: ['text', 'number', 'email', 'select'].includes(f.type) ? f.type : 'text',
+        options: Array.isArray(f.options) ? f.options.map(String) : undefined,
+        required: f.required !== false,
+      }))
+      // Emit an interactive input form to the UI (AG-UI CUSTOM-style event).
+      if (res) sse(res, 'agent.interactive', {
+        id: generateId(),
+        question: args.question,
+        fields,
+        expiresAt: null,
+      })
+      return JSON.stringify({
+        interactive: true,
+        question: args.question,
+        fields,
+        note: 'The app is showing an interactive form. Wait for the user to submit answers — do not guess or continue until they reply.',
+      })
+    }
     default:
       return JSON.stringify({ error: 'Unknown tool: ' + name })
   }
@@ -1212,7 +1266,7 @@ function callModel(messages, res) {
             sse(res, 'agent.tool', { name: tc.name, args: parsedArgs })
             let result
             try {
-              result = await callTool(tc.name, parsedArgs)
+              result = await callTool(tc.name, parsedArgs, res)
             } catch (err) {
               result = JSON.stringify({ error: 'Tool crashed: ' + err.message })
             }
