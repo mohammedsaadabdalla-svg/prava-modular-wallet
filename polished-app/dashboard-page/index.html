@@ -85,7 +85,15 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
   </div>
 
   <div class="panel" id="pnl-cards">
-    <div class="panel-h"><h2>Cards Enrolled (Wallet)</h2><span class="cnt" id="cnt-cards">0</span></div>
+    <div class="panel-h">
+      <h2>Cards Enrolled (Wallet)</h2>
+      <span class="cnt" id="cnt-cards">0</span>
+    </div>
+    <div class="actions">
+      <button class="act" id="card-add">+ Add Card</button>
+      <button class="act" id="card-refresh">↻ Refresh</button>
+      <span id="card-msg" class="muted" style="align-self:center;font-size:12px"></span>
+    </div>
     <div id="cards-body"><div class="loading">Loading cards…</div></div>
   </div>
 
@@ -96,7 +104,20 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 
   <div class="panel" id="pnl-mandates">
     <div class="panel-h"><h2>Mandates</h2><span class="cnt" id="cnt-mandates">0</span></div>
+    <div class="actions"><span class="muted" style="align-self:center;font-size:12px">one-time authorizations — recurrent ones are listed under Subscriptions</span></div>
     <div id="mandates-body"><div class="loading">Loading mandates…</div></div>
+  </div>
+
+  <div class="panel" id="pnl-cart">
+    <div class="panel-h">
+      <h2>Cart</h2>
+      <span class="cnt" id="cnt-cart">0</span>
+    </div>
+    <div class="actions">
+      <button class="act danger" id="cart-clear">Clear Cart</button>
+      <span id="cart-msg" class="muted" style="align-self:center;font-size:12px"></span>
+    </div>
+    <div id="cart-body"><div class="loading">Loading cart…</div></div>
   </div>
 
   <div class="panel" id="pnl-txns">
@@ -158,9 +179,36 @@ async function loadCards() {
         <div class="num">•••• ${c.card_last4 || '••••'}</div>
         <div class="meta"><span>EXP ${c.card_exp_month || '··'}/${String(c.card_exp_year || '··').slice(2)}</span><span>${c.status || 'active'}</span></div>
         ${c.is_default ? '<div class="def">DEFAULT</div>' : ''}
+        <div style="margin-top:10px"><button class="act delc" data-id="${c.card_id}">Remove</button></div>
       </div>`).join('') + `</div>`
+    body.querySelectorAll('.delc').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Remove this card from the wallet?')) return
+      try {
+        const r = await fetch('/api/cards/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ card_id: b.dataset.id }) })
+        const d = await r.json()
+        if (d.error) { $('card-msg').textContent = 'Error: ' + d.error; return }
+        $('card-msg').textContent = 'Card removed.'
+        loadCards()
+      } catch (e) { $('card-msg').textContent = 'Error: ' + e.message }
+    }))
   } catch (e) { $('cards-body').innerHTML = `<div class="empty">Failed to load cards: ${escapeHtml(e.message)}</div>` }
 }
+
+// Enroll a new card via the hosted iframe
+$('card-add').addEventListener('click', async () => {
+  $('card-msg').textContent = 'Creating enrollment session…'
+  try {
+    const r = await fetch('/api/cards/enroll', { method: 'POST' })
+    const d = await r.json()
+    if (!d.session_id) { $('card-msg').textContent = 'Error: ' + (d.error || 'Failed'); return }
+    const url = new URL(d.iframe_url)
+    url.searchParams.set('session_token', d.session_token)
+    window.open(url.toString(), 'pravaCard', 'width=500,height=750,scrollbars=yes,resizable=yes')
+    $('card-msg').textContent = 'Enroll opened. Test card 4622 9431 2313 7789 · CVV 757 · Exp 12/27 · OTP 456789.'
+    setTimeout(loadCards, 12000)
+  } catch (e) { $('card-msg').textContent = 'Error: ' + e.message }
+})
+$('card-refresh').addEventListener('click', () => { $('card-msg').textContent = ''; loadCards() })
 
 // ── Mandates ──
 async function loadMandates() {
@@ -170,7 +218,7 @@ async function loadMandates() {
     cnt.textContent = mandates.length
     const active = mandates.filter(m => m.status === 'active' || m.status === 'paused')
     $('s-mandates').textContent = active.length
-    if (!mandates.length) { body.innerHTML = '<div class="empty">No mandates found.</div>'; return }
+    if (!mandates.length) { body.innerHTML = '<div class="empty">No one-time mandates. Recurrent ones are listed under Subscriptions.</div>'; return }
     body.innerHTML = mandates.map(m => `
       <div class="row">
         ${iconFor('mandate', m.status)}
@@ -234,6 +282,57 @@ async function loadTxns() {
   } catch (e) { $('txns-body').innerHTML = `<div class="empty">Failed to load transactions: ${escapeHtml(e.message)}</div>` }
 }
 
+// ── Cart ──
+async function loadCart() {
+  try {
+    const res = await fetch('/api/cart'); const d = await res.json()
+    const body = $('cart-body'); const cnt = $('cnt-cart')
+    const items = d.items || []
+    cnt.textContent = items.length
+    if (!items.length) { body.innerHTML = '<div class="empty">Cart is empty. Items added from the market page appear here, grouped by seller.</div>'; return }
+    const merchantBlocks = (d.merchants || []).map(m => `
+      <div class="panel" style="margin:10px 20px;background:#10151d">
+        <div class="panel-h" style="padding:10px 14px"><h2 style="font-size:13px">${escapeHtml(m.seller_domain)}</h2><span class="cnt">subtotal ${fmtMoney(m.subtotal.toFixed(2), d.currency)}</span></div>
+        ${m.items.map(it => `
+          <div class="row">
+            <div class="ic blue" style="width:36px;height:36px;font-size:14px">🛒</div>
+            <div class="ri">
+              <div class="t">${escapeHtml(it.title)}</div>
+              <div class="d">${fmtMoney(it.unit_price, it.currency)} × ${it.quantity}</div>
+            </div>
+            <div class="amt">
+              <div class="a">${fmtMoney((Number(it.unit_price)||0) * (it.quantity||1), it.currency)}</div>
+              <div class="s">
+                <button class="act qty-btn" data-id="${it.id}" data-q="${Math.max(1,(it.quantity||1)-1)}">−</button>
+                <button class="act qty-btn" data-id="${it.id}" data-q="${(it.quantity||1)+1}">+</button>
+                <button class="act danger rm-btn" data-id="${it.id}">✕</button>
+              </div>
+            </div>
+          </div>`).join('')}
+      </div>`).join('')
+    body.innerHTML = merchantBlocks + `
+      <div class="row" style="background:#18202d">
+        <div class="ri"><div class="t">Total</div></div>
+        <div class="amt"><div class="a" style="font-size:16px">${fmtMoney(d.grand_total, d.currency)}</div></div>
+      </div>`
+    body.querySelectorAll('.qty-btn').forEach(b => b.addEventListener('click', async () => {
+      await fetch('/api/cart/' + b.dataset.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quantity: Number(b.dataset.q) }) })
+      loadCart()
+    }))
+    body.querySelectorAll('.rm-btn').forEach(b => b.addEventListener('click', async () => {
+      await fetch('/api/cart/' + b.dataset.id, { method: 'DELETE' })
+      loadCart()
+    }))
+  } catch (e) { $('cart-body').innerHTML = `<div class="empty">Failed to load cart: ${escapeHtml(e.message)}</div>` }
+}
+
+$('cart-clear').addEventListener('click', async () => {
+  if (!confirm('Clear the entire cart?')) return
+  await fetch('/api/cart', { method: 'DELETE' })
+  $('cart-msg').textContent = 'Cart cleared.'
+  loadCart()
+})
+
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 }
@@ -243,7 +342,7 @@ function tick() {
 }
 
 function refresh() {
-  loadCards(); loadMandates(); loadSubs(); loadTxns()
+  loadCards(); loadMandates(); loadSubs(); loadTxns(); loadCart()
 }
 
 $('refresh').addEventListener('click', refresh)

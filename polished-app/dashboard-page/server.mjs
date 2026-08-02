@@ -36,10 +36,21 @@ async function handle(req, res) {
   if (pathname === '/api/cards' && method === 'GET') {
     const r = await prava.listCards(); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
+  if (pathname === '/api/cards/enroll' && method === 'POST') {
+    const r = await prava.createEnrollSession(); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  if (pathname === '/api/cards/delete' && method === 'POST') {
+    const b = await readBody(req)
+    const r = await prava.deleteCard(b.card_id, b.reason || 'OTHER')
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
 
-  // ── Mandates (all standing) ──
+  // ── Mandates (one_time only — recurrent ones are subscriptions) ──
   if (pathname === '/api/mandates' && method === 'GET') {
-    const r = await prava.listMandates(); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+    const r = await prava.listMandates()
+    if (!r.success) return fail(res, 500, r.error)
+    const oneTime = r.data.filter(m => !m.recurringFrequency || m.recurringFrequency === 'one_time')
+    return ok(res, oneTime)
   }
 
   // ── Recurrent mandates (subscriptions) ──
@@ -117,10 +128,53 @@ async function handle(req, res) {
     return ok(res, t)
   }
 
+  // ── Cart ──
+  if (pathname === '/api/cart' && method === 'GET') {
+    const items = db.listCart(cfg.customerId)
+    const merchants = {}
+    let grandTotal = 0
+    for (const it of items) {
+      const amt = (Number(it.unit_price) || 0) * (it.quantity || 1)
+      grandTotal += amt
+      const m = it.seller_domain || 'unknown'
+      merchants[m] = merchants[m] || { seller_domain: m, items: [], subtotal: 0 }
+      merchants[m].items.push(it)
+      merchants[m].subtotal += amt
+    }
+    return ok(res, { items, merchants: Object.values(merchants), grand_total: grandTotal.toFixed(2), currency: items[0]?.currency || 'USD' })
+  }
+  if (pathname === '/api/cart' && method === 'POST') {
+    const b = await readBody(req)
+    if (!b.variant_id || !b.title || !b.unit_price) return fail(res, 400, 'variant_id, title, and unit_price required')
+    const item = db.addCartItem(cfg.customerId, {
+      variant_id: b.variant_id,
+      title: b.title,
+      unit_price: String(b.unit_price),
+      currency: b.currency || 'USD',
+      quantity: b.quantity || 1,
+      seller_domain: b.seller_domain || null,
+      image_url: b.image_url || null,
+      product_id: b.product_id || null,
+    })
+    return ok(res, item)
+  }
+  if (pathname === '/api/cart' && method === 'DELETE') {
+    return ok(res, db.clearCart(cfg.customerId))
+  }
+  const cartItemMatch = pathname.match(/^\/api\/cart\/(\d+)$/)
+  if (cartItemMatch && method === 'PATCH') {
+    const b = await readBody(req)
+    const r = db.updateCartQuantity(Number(cartItemMatch[1]), Number(b.quantity), cfg.customerId)
+    return r ? ok(res, r) : fail(res, 404, 'Cart item not found')
+  }
+  if (cartItemMatch && method === 'DELETE') {
+    return ok(res, db.removeCartItem(Number(cartItemMatch[1]), cfg.customerId))
+  }
+
   fail(res, 404, 'Not found')
 }
 
 http.createServer(handle).listen(cfg.port, () => {
   console.log(`Polished Dashboard running at http://localhost:${cfg.port}`)
-  console.log(`  cards / mandates / subscriptions / transactions`)
+  console.log(`  cards / mandates / subscriptions / transactions / cart`)
 })

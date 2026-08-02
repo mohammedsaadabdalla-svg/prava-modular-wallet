@@ -26,6 +26,22 @@ CREATE TABLE IF NOT EXISTS transactions (
   source        TEXT,              -- local | prava
   created_at    TEXT
 );
+
+-- Local shopping cart. Shopify UCP carts are per-merchant; this is our single
+-- persistent cart across sellers. Checkout groups items by seller_domain.
+CREATE TABLE IF NOT EXISTS cart_items (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       TEXT,
+  variant_id    TEXT,              -- gid://shopify/ProductVariant/…
+  title         TEXT,
+  unit_price    TEXT,
+  currency      TEXT DEFAULT 'USD',
+  quantity      INTEGER DEFAULT 1,
+  seller_domain TEXT,
+  image_url     TEXT,
+  product_id    TEXT,
+  created_at    TEXT
+);
 `)
 
 const INSERT_TXN = db.prepare(`
@@ -50,9 +66,63 @@ function listTransactions(userId = 'demo_user_001', limit = 200) {
   return LIST_TXN.all(userId, limit)
 }
 
+// ── Cart ──
+const GET_CART = db.prepare('SELECT * FROM cart_items WHERE user_id = ? ORDER BY created_at')
+const GET_CART_ITEM = db.prepare('SELECT * FROM cart_items WHERE id = ?')
+const INSERT_CART = db.prepare(`
+  INSERT INTO cart_items (user_id, variant_id, title, unit_price, currency, quantity,
+    seller_domain, image_url, product_id, created_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?)
+`)
+const UPDATE_CART_QTY = db.prepare('UPDATE cart_items SET quantity = ? WHERE id = ? AND user_id = ?')
+const DELETE_CART_ITEM = db.prepare('DELETE FROM cart_items WHERE id = ? AND user_id = ?')
+const CLEAR_CART = db.prepare('DELETE FROM cart_items WHERE user_id = ?')
+
+// Add a variant to the cart; if the same variant already exists, bump quantity.
+function addCartItem(userId, item) {
+  const existing = GET_CART.all(userId).find(i => i.variant_id === item.variant_id && i.seller_domain === item.seller_domain)
+  if (existing) {
+    UPDATE_CART_QTY.run((existing.quantity || 0) + (item.quantity || 1), existing.id, userId)
+    return { ...existing, quantity: (existing.quantity || 0) + (item.quantity || 1) }
+  }
+  INSERT_CART.run(
+    userId, item.variant_id, item.title, item.unit_price, item.currency ?? 'USD',
+    item.quantity ?? 1, item.seller_domain ?? null, item.image_url ?? null,
+    item.product_id ?? null, new Date().toISOString(),
+  )
+  return GET_CART.all(userId).find(i => i.variant_id === item.variant_id && i.seller_domain === item.seller_domain)
+}
+
+function listCart(userId = 'demo_user_001') {
+  return GET_CART.all(userId)
+}
+
+function updateCartQuantity(itemId, quantity, userId = 'demo_user_001') {
+  const row = GET_CART_ITEM.get(itemId)
+  if (!row || row.user_id !== userId) return null
+  if (quantity <= 0) { DELETE_CART_ITEM.run(itemId, userId); return { deleted: true, id: itemId } }
+  UPDATE_CART_QTY.run(quantity, itemId, userId)
+  return GET_CART_ITEM.get(itemId)
+}
+
+function removeCartItem(itemId, userId = 'demo_user_001') {
+  DELETE_CART_ITEM.run(itemId, userId)
+  return { deleted: true, id: itemId }
+}
+
+function clearCart(userId = 'demo_user_001') {
+  const n = CLEAR_CART.run(userId)
+  return { cleared: Number(n.changes) }
+}
+
 console.log(`[db] ready → ${DB_PATH}`)
 
 export default {
   addTransaction,
   listTransactions,
+  addCartItem,
+  listCart,
+  updateCartQuantity,
+  removeCartItem,
+  clearCart,
 }
