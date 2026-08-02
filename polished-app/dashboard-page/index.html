@@ -340,14 +340,40 @@ async function loadMonitors() {
       loadMonitors()
     }))
     body.querySelectorAll('.mon-checkout').forEach(b => b.addEventListener('click', async () => {
-      if (!confirm('Run the Prava Browser Harness auto-checkout for this product? It quotes the live total at the merchant.')) return
-      $('mon-msg').textContent = 'Opening merchant checkout (Browser Harness)…'
+      if (!confirm('Auto-checkout: the Prava Browser Harness will quote this product and open your approval page (passkey). Approve to pay the live total.')) return
+      $('mon-msg').textContent = 'Quoting at merchant (Browser Harness)…'
       try {
         const r = await fetch('/api/monitors/' + b.dataset.id + '/checkout', { method: 'POST' })
         const d = await r.json()
         if (d.error) { $('mon-msg').textContent = 'Error: ' + d.error; return }
-        $('mon-msg').textContent = 'Quote: ' + fmtMoney(d.final_price.amount, d.final_price.currency) + ' · ' + d.note
+        $('mon-msg').textContent = 'Quote ' + fmtMoney(d.final_price.amount, d.final_price.currency) + '. Opening approval page — approve with your passkey.'
+        $('mon-result').style.display = 'block'
         $('mon-result').textContent = JSON.stringify(d, null, 2)
+        // open the approval URL in a popup, focus it
+        let win = window.open(d.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
+        if (win) win.focus()
+        // poll until paid (user approves in the popup)
+        const cs = { session_id: d.session_id, checkout_session_id: d.checkout_session_id, merchant: d.merchant || null, description: 'Auto-checkout ' + d.final_price.amount }
+        let tries = 0
+        const poll = async () => {
+          tries++
+          if (tries > 40) { $('mon-msg').textContent = 'Timed out waiting for approval. Close and retry.'; return }
+          try {
+            const cr = await fetch('/api/monitors/checkout/complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cs) })
+            const cd = await cr.json()
+            if (cr.ok && !cd.error) {
+              $('mon-msg').textContent = '✓ Paid — order ' + (cd.order_id || 'placed') + '.'
+              $('mon-result').textContent = JSON.stringify(cd, null, 2)
+              loadTxns()
+              if (win && !win.closed) { win.close(); win = null }
+              return
+            }
+            if (cd.status === 'awaiting_approval') { $('mon-msg').textContent = 'Waiting for your passkey approval…'; setTimeout(poll, 3000); return }
+            if (cd.error) { $('mon-msg').textContent = 'Error: ' + cd.error; return }
+            setTimeout(poll, 3000)
+          } catch (e) { $('mon-msg').textContent = 'Error: ' + e.message; setTimeout(poll, 3000) }
+        }
+        setTimeout(poll, 3000)
       } catch (e) { $('mon-msg').textContent = 'Error: ' + e.message }
     }))
   } catch (e) { $('monitors-body').innerHTML = `<div class="empty">Failed to load monitors: ${escapeHtml(e.message)}</div>` }

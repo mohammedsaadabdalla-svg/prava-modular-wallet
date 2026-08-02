@@ -50,6 +50,31 @@ export async function createEnrollSession() {
   return { success: true, data: r.body }
 }
 
+// ── Payment sessions (checkout) ────────────────────────────
+export async function createSession({ totalAmount, currency = 'USD', merchant, product, description = null, cardId = null }) {
+  const payload = {
+    user_id: cfg.customerId,
+    user_email: cfg.customerEmail,
+    total_amount: totalAmount,
+    currency,
+    integration_type: 'full_checkout',
+    purchase_context: [{
+      merchant_details: merchant || { name: cfg.merchant.name, url: cfg.merchant.url, country_code_iso2: cfg.merchant.country },
+      product_details: product || [{ description: description || 'Order', unit_price: totalAmount, quantity: 1 }],
+    }],
+  }
+  if (cardId) payload.card = { card_id: cardId }
+  const r = await apiReq('POST', '/v1/sessions', payload)
+  if (r.status !== 201) return { success: false, error: r.body?.error?.message || `Failed to create session (${r.status})` }
+  return { success: true, data: r.body }
+}
+
+export async function getPaymentResult(sessionId) {
+  const r = await apiReq('GET', `/v1/sessions/${sessionId}/payment-result`)
+  if (r.status !== 200) return { success: false, error: r.body?.error?.message || 'Failed to get payment result' }
+  return { success: true, data: r.body }
+}
+
 // ── Mandates ──────────────────────────────────────────────
 export async function listMandates() {
   const r = await apiReq('GET', `/v1/mandates?customer_id=${cfg.customerId}&standing_only=true`)

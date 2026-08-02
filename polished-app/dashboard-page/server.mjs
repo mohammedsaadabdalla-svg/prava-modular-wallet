@@ -209,13 +209,27 @@ async function handle(req, res) {
       return ok(res, { ...updated, live_price: live, available: variant?.available ?? null })
     }
 
-    // ── Checkout: quote (Browser Harness opens merchant checkout) then return session
+    // ── Checkout: quote (Browser Harness opens merchant checkout), mint a Prava
+    //    payment session for the locked total, return approval_url for the user.
     if (action === 'checkout' && method === 'POST') {
       const addr = await wallet.listAddresses()
       if (!addr.success) return fail(res, 502, addr.error)
       if (!addr.data.some(a => a.isDefault)) return fail(res, 400, 'No default delivery address — add one in the Prava dashboard (or the CLI). Quote/checkout require it.')
       const quote = await wallet.shopQuote(monitor.variant_id, monitor.seller_domain, { quantity: 1 })
       if (!quote.success) return fail(res, 502, quote.error)
+      const total = quote.data.final_price?.amount
+      const currency = quote.data.final_price?.currency || 'USD'
+      // Mint the payment session for the binding total
+      const sess = await prava.createSession({
+        totalAmount: total,
+        currency,
+        merchant: { name: monitor.seller_domain, url: 'https://' + monitor.seller_domain, country_code_iso2: 'US' },
+        product: [{ description: monitor.title, unit_price: total, quantity: 1 }],
+      })
+      if (!sess.success) return fail(res, 502, 'Session mint failed: ' + sess.error)
+      // approval URL = hosted iframe with session_token (hosted flow)
+      const approvalUrl = new URL(sess.data.iframe_url)
+      approvalUrl.searchParams.set('session_token', sess.data.session_token)
       // Record the checkout attempt as a transaction
       db.addTransaction({
         txn_id: 'monitor_' + id + '_' + Date.now(),
@@ -223,8 +237,8 @@ async function handle(req, res) {
         type: 'one_time',
         merchant: monitor.seller_domain,
         description: 'Auto-checkout: ' + monitor.title,
-        amount: quote.data.final_price?.amount,
-        currency: quote.data.final_price?.currency || 'USD',
+        amount: total,
+        currency,
         status: 'PENDING',
         card_last4: null,
         source: 'local',
@@ -232,12 +246,14 @@ async function handle(req, res) {
       })
       return ok(res, {
         monitor_id: id,
+        session_id: sess.data.session_id,
+        approval_url: approvalUrl.toString(),
         checkout_session_id: quote.data.checkout_session_id,
         final_price: quote.data.final_price,
         price_breakdown: quote.data.price_breakdown,
         selected_shipping: quote.data.selected_shipping,
-        expires_at: quote.data.expires_at,
-        note: 'Browser Harness has the merchant checkout open. Mint a Prava session for the final total, then call shop_checkout with the credentials.',
+        expires_at: sess.data.expires_at || quote.data.expires_at,
+        note: 'Open the approval_url and approve with your passkey. The dashboard then pays the merchant automatically.',
       })
     }
 
@@ -245,13 +261,23 @@ async function handle(req, res) {
     if (!action && method === 'DELETE') return ok(res, db.removeMonitor(id, cfg.customerId))
   }
 
-  // ── Complete an auto-checkout: pay the quoted checkout with a token ──
+  // ── Complete an auto-checkout: poll the approved session for the token, then pay
+  //    the quoted merchant checkout via the Browser Harness.
   if (pathname === '/api/monitors/checkout/complete' && method === 'POST') {
     const b = await readBody(req)
-    if (!b.checkout_session_id || !b.token || !b.cryptogram) return fail(res, 400, 'checkout_session_id, token, and cryptogram required')
-    const credentials = { token: b.token, cryptogram: b.cryptogram }
-    if (b.expiry_month) credentials.expiry_month = b.expiry_month
-    if (b.expiry_year) credentials.expiry_year = b.expiry_year
+    if (!b.session_id || !b.checkout_session_id) return fail(res, 400, 'session_id and checkout_session_id required')
+    const pr = await prava.getPaymentResult(b.session_id)
+    if (!pr.success) return fail(res, 502, pr.error)
+    const status = pr.data.status
+    if (status === 'pending' || status === 'processing') return ok(res, { status: 'awaiting_approval', message: 'User has not approved yet. Poll again after they complete the passkey/OTP.' })
+    if (status === 'failed' || status === 'expired') return fail(res, 400, 'Session ' + status)
+    const txn = pr.data.transactions?.[0]?.line_items?.[0]
+    const token = txn?.token
+    const cryptogram = txn?.dynamic_cvv
+    if (!token || !cryptogram) return fail(res, 502, 'No credentials ready (status ' + status + ')')
+    const credentials = { token, cryptogram }
+    if (txn?.expiry_month) credentials.expiry_month = txn.expiry_month
+    if (txn?.expiry_year) credentials.expiry_year = txn.expiry_year
     const r = await wallet.shopCheckout(b.checkout_session_id, credentials)
     if (r.success) {
       db.addTransaction({
