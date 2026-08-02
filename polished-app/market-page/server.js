@@ -268,6 +268,33 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'add_price_monitor',
+      description: "Add a product to the dashboard's price monitor so its live price is watched and polled. Call get_product first and copy the exact product_id + variant_id + seller_domain verbatim (never invent ids). The monitor stores the variant snapshot; the dashboard polls its live price over time. Returns the created monitor.",
+      parameters: {
+        type: 'object',
+        properties: {
+          product_id: { type: 'string', description: 'The REAL product id from get_product.' },
+          variant_id: { type: 'string', description: 'The exact REAL variant id (size/color) from get_product.' },
+          seller_domain: { type: 'string', description: 'The exact seller_domain on that variant.' },
+        },
+        required: ['product_id', 'variant_id', 'seller_domain'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_price_monitors',
+      description: 'List all products currently in the dashboard price monitor (id, title, seller, initial price, last price, last checked).',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
 ]
 
 // ─────────────────────────────────────────────────────────────
@@ -392,6 +419,8 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 - record_decision / list_decisions → decision log + review triggers.
 - save_session_note / get_session_notes → working memory for this session.
 - prava_checkout → creates a live, binding quote for one exact cached variant. It never charges. The app—not the model—shows a dedicated final-total confirmation button, creates the payment session, and reconciles the checkout.
+- add_price_monitor → add a product (exact product_id + variant_id + seller_domain from get_product) to the dashboard price monitor so its live price is watched and polled over time.
+- list_price_monitors → list the products currently in the dashboard price monitor.
 
 ## Buying with Prava (checkout protocol)
 1. Before a quote, call get_product for the selected product and identify one REAL in-stock variant: seller, color, size, quantity, and variant_id. If size/color is not known, ask; never choose a default for the user.
@@ -588,6 +617,58 @@ function resolveExactVariant(args) {
   }
   if (found.variant.available === false) return { error: 'That exact variant is no longer available. Fetch the product again and ask the user to choose another size/color.' }
   return found
+}
+
+// Add a product to the dashboard price monitor (direct DB write via the shared
+// dashboard database). Uses the same verified-variant guard as checkout.
+function handleAddPriceMonitor(args) {
+  const userId = args.user_id || 'demo_user_001'
+  const resolved = resolveExactVariant(args)
+  if (resolved.error) return JSON.stringify({ error: resolved.error })
+  const { product, variant } = resolved
+  const price = variant.price || product.snapshot?.price_range?.min || null
+  const currency = variant.currency || product.snapshot?.price_range?.currency || 'USD'
+  const monitor = dashboardDb.addMonitor(userId, {
+    variant_id: variant.id,
+    product_id: product.product_id,
+    title: product.title,
+    seller_domain: variant.seller_domain,
+    image_url: variant.image || null,
+    currency,
+    initial_price: price,
+    last_price: price,
+  })
+  return JSON.stringify({
+    success: true,
+    monitor: {
+      id: monitor.id,
+      title: monitor.title,
+      seller_domain: monitor.seller_domain,
+      variant_id: monitor.variant_id,
+      initial_price: monitor.initial_price,
+      last_price: monitor.last_price,
+      currency: monitor.currency,
+    },
+    note: 'Added to the dashboard price monitor. The dashboard will poll its live price.',
+  })
+}
+
+function handleListPriceMonitors(args) {
+  const userId = args.user_id || 'demo_user_001'
+  const monitors = dashboardDb.listMonitors(userId)
+  return JSON.stringify({
+    monitors: monitors.map(m => ({
+      id: m.id,
+      title: m.title,
+      seller_domain: m.seller_domain,
+      variant_id: m.variant_id,
+      initial_price: m.initial_price,
+      last_price: m.last_price,
+      currency: m.currency,
+      last_checked_at: m.last_checked_at,
+    })),
+    count: monitors.length,
+  })
 }
 
 function quoteErrorPatch(error) {
@@ -1035,6 +1116,10 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
       return JSON.stringify(db.listNotes(args.session_id))
     case 'prava_checkout':
       return await handlePravaCheckout(args)
+    case 'add_price_monitor':
+      return handleAddPriceMonitor(args)
+    case 'list_price_monitors':
+      return handleListPriceMonitors(args)
     default:
       return JSON.stringify({ error: 'Unknown tool: ' + name })
   }
