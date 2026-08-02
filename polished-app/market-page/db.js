@@ -216,6 +216,7 @@ const UPSERT_PRODUCT = db.prepare(`
   VALUES (?,?,?,?)
 `)
 const GET_PRODUCT = db.prepare('SELECT * FROM ucp_products WHERE product_id = ?')
+const LIST_PRODUCTS = db.prepare('SELECT * FROM ucp_products ORDER BY fetched_at DESC LIMIT 50')
 
 function cacheProduct(productId, title, snapshot) {
   UPSERT_PRODUCT.run(productId, title, JSON.stringify(snapshot), new Date().toISOString())
@@ -227,6 +228,13 @@ function getCachedProduct(productId) {
   if (!row) return null
   try { return { product_id: row.product_id, title: row.title, snapshot: JSON.parse(row.snapshot), fetched_at: row.fetched_at } }
   catch { return null }
+}
+
+function listCachedProducts() {
+  return LIST_PRODUCTS.all().map(row => {
+    try { return { product_id: row.product_id, title: row.title, snapshot: JSON.parse(row.snapshot), fetched_at: row.fetched_at } }
+    catch { return null }
+  }).filter(Boolean)
 }
 
 // ── No seeded sources. The agent must DISCOVER authoritative sources
@@ -246,4 +254,5 @@ export default {
   listNotes,
   cacheProduct,
   getCachedProduct,
+  listCachedProducts,
 }

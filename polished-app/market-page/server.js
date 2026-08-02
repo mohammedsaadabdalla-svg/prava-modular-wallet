@@ -240,17 +240,17 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'prava_checkout',
-      description: "Send a product variant to checkout through Prava's Browser Harness. Quotes the LIVE total (incl. shipping/tax) at the merchant, mints a Prava payment session for that exact total, and returns an approval URL. The user must open the URL and approve with a passkey/OTP; after approval this tool polls for the credentials and completes the merchant checkout automatically. Requires a default delivery address on the Prava account.",
+      description: "Send a product variant to checkout through Prava's Browser Harness. Quotes the LIVE total (incl. shipping/tax) at the merchant, mints a Prava payment session for that exact total, and returns an approval URL. The user must open the URL and approve with a passkey/OTP; after approval this tool polls for the credentials and completes the merchant checkout automatically. Requires a default delivery address on the Prava account. Pass EITHER (product_id from a get_product/search result — the server resolves the exact variant) OR (variant_id + seller_domain from get_cached_product).",
       parameters: {
         type: 'object',
         properties: {
-          variant_id: { type: 'string', description: "The variant gid://shopify/ProductVariant/… from get_product (use the seller's variant)" },
+          product_id: { type: 'string', description: 'A REAL product id that appears verbatim in a search_products/get_product result (e.g. gid://shopify/p/…). The server looks up the exact variant. Prefer this.' },
+          variant_id: { type: 'string', description: "The variant gid://shopify/ProductVariant/… from get_cached_product (only when not passing product_id)" },
           seller_domain: { type: 'string', description: 'Merchant domain of that offer, e.g. "us.sennheiser-hearing.com"' },
           product_title: { type: 'string', description: 'Human-readable product title for the payment session' },
           quantity: { type: 'number', description: 'Quantity (default 1)' },
           approve: { type: 'boolean', description: 'Set true on a SECOND call, after the user has approved in the popup, to complete the checkout and pay.' },
         },
-        required: ['variant_id', 'seller_domain'],
       },
     },
   },
@@ -376,14 +376,16 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 - list_data_sources / add_data_source → the external source registry.
 - record_decision / list_decisions → decision log + review triggers.
 - save_session_note / get_session_notes → working memory for this session.
-- prava_checkout → when the user has chosen a variant and wants to buy, call it (variant_id + seller_domain from get_product) to quote the live total via Prava's Browser Harness, mint a payment session, and get an approval_url. Tell the user to open the URL and approve with their passkey/OTP. After they approve, call prava_checkout AGAIN with approve=true (pass the returned session_id + checkout_session_id) to complete the merchant checkout and pay. Never claim a purchase is complete until a prava_checkout approve=true call returns status: "paid".
+- prava_checkout → when the user has chosen a product and wants to buy, call it with the product_id (copy it verbatim from a search result) to quote the live total via Prava's Browser Harness, mint a payment session, and get an approval_url. Tell the user to open the URL and approve with their passkey/OTP. After they approve, call prava_checkout AGAIN with approve=true (pass the returned session_id + checkout_session_id) to complete the merchant checkout and pay. Never claim a purchase is complete until a prava_checkout approve=true call returns status: "paid".
 
 ## Buying with Prava (checkout protocol)
-1. Only call prava_checkout after the user has EXPLICITLY chosen a variant and accepted the quoted price.
-2. BEFORE calling prava_checkout, call get_cached_product with the EXACT product_id from the earlier get_product/search result to get the true variant_id + seller_domain. NEVER invent or guess product_id, variant_id, or seller_domain — use only ids that appear verbatim in tool results. Do not construct gid:// strings yourself.
-3. Stage 1 returns an approval_url — share it with the user and wait for their passkey/OTP approval. Do NOT claim success yet.
-4. Stage 2 (approve=true) polls the session; if it returns awaiting_approval, tell the user to finish approving and retry.
-5. When it returns status "paid", report the order and the amount paid.
+1. Only call prava_checkout after the user has EXPLICITLY chosen a product and accepted the quoted price.
+2. The SIMPLEST way to buy: call prava_checkout with the product_id parameter (a REAL id copied verbatim from a search_products/get_product result). The server resolves the exact variant + seller. You do NOT need to know the variant_id.
+3. NEVER invent or guess product_id, variant_id, or seller_domain. Only copy ids that appear verbatim in tool results.
+4. Once the user has chosen a product and confirmed they want to buy it, STOP searching. Do not call search_products or get_product again "to find a cheaper option" — the choice is locked. If a cheaper listing exists in results you already have, you may mention it, but proceed with what the user confirmed.
+5. Stage 1 returns an approval_url — share it with the user and wait for their passkey/OTP approval. Do NOT claim success yet.
+6. Stage 2 (approve=true) polls the session; if it returns awaiting_approval, tell the user to finish approving and retry.
+7. When it returns status "paid", report the order and the amount paid.
 
 ## SOURCE DISCOVERY & REGISTRATION (IMPORTANT)
 The external source registry is NOT pre-populated. You must DISCOVER and REGISTER authoritative sources yourself:
@@ -528,20 +530,41 @@ async function handlePravaCheckout(args) {
   }
 
   // Stage 1: quote the live total, mint a payment session, return approval URL.
+  // Resolve the exact variant server-side when the model passes only a product_id.
+  let variantId = args.variant_id
+  let sellerDomain = args.seller_domain
+  let productTitle = args.product_title || 'Purchase'
+  if (!variantId || !sellerDomain) {
+    const cached = args.product_id ? db.getCachedProduct(args.product_id) : null
+    if (!cached) {
+      return JSON.stringify({
+        error: 'Cannot checkout: no variant_id/seller_domain and no cached product for ' + (args.product_id || '?'),
+        tip: 'Pass a REAL product_id from a search_products/get_product result (the server will resolve the variant), or call get_cached_product first and pass its exact variant_id + seller_domain. Do not invent ids.',
+      })
+    }
+    const variants = cached.snapshot.variants || []
+    const chosen = variants.find(v => v.id === args.variant_id) || variants.find(v => v.available !== false) || variants[0]
+    if (!chosen || !chosen.seller_domain) {
+      return JSON.stringify({ error: 'Cached product ' + args.product_id + ' has no orderable variant with a seller domain. Fetch fresh details with get_product.' })
+    }
+    variantId = chosen.id
+    sellerDomain = chosen.seller_domain
+    productTitle = cached.title || productTitle
+  }
   const addr = await wallet.listAddresses()
   if (!addr.success) return JSON.stringify({ error: addr.error })
   if (!addr.data.some(a => a.isDefault)) {
     return JSON.stringify({ error: 'No default delivery address on the Prava account. Quote/checkout require one (add it in the Prava dashboard or via `prava shop address add`).' })
   }
-  const quote = await wallet.shopQuote(args.variant_id, args.seller_domain, { quantity: args.quantity || 1 })
+  const quote = await wallet.shopQuote(variantId, sellerDomain, { quantity: args.quantity || 1 })
   if (!quote.success) return JSON.stringify({ error: quote.error })
   const total = quote.data.final_price?.amount
   const currency = quote.data.final_price?.currency || 'USD'
   const sess = await prava.createSession({
     totalAmount: total,
     currency,
-    merchant: { name: args.seller_domain, url: 'https://' + args.seller_domain, country_code_iso2: 'US' },
-    product: [{ description: args.product_title || 'Purchase', unit_price: total, quantity: 1 }],
+    merchant: { name: sellerDomain, url: 'https://' + sellerDomain, country_code_iso2: 'US' },
+    product: [{ description: productTitle, unit_price: total, quantity: 1 }],
   })
   if (!sess.success) return JSON.stringify({ error: 'Session mint failed: ' + sess.error })
   const approvalUrl = new URL(sess.data.iframe_url)
@@ -628,7 +651,22 @@ async function callTool(name, args) {  const userId = args.user_id || 'demo_user
     }
     case 'get_cached_product': {
       const p = db.getCachedProduct(args.product_id)
-      if (!p) return JSON.stringify({ error: 'No cached product for ' + args.product_id + ' — call get_product first' })
+      if (!p) {
+        // On a miss, return the real cached catalog so the model can pick the
+        // EXACT product_id + variant_id instead of fabricating one.
+        const available = db.listCachedProducts().map(c => ({
+          product_id: c.product_id,
+          title: c.title,
+          variants: (c.snapshot.variants || []).map(v => ({
+            variant_id: v.id, title: v.title, price: v.price, seller_domain: v.seller_domain,
+          })),
+        }))
+        return JSON.stringify({
+          error: 'No cached product for "' + args.product_id + '" — that id does not exist.',
+          tip: 'Never invent gid:// ids. Pick one of these REAL cached products and pass its exact product_id:',
+          available,
+        })
+      }
       return JSON.stringify(p.snapshot)
     }
     case 'get_user_profile':
