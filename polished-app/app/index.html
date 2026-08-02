@@ -212,6 +212,15 @@ h1,h2,h3{line-height:1.25;letter-spacing:-.015em;font-weight:700}
 .chip--info{background:var(--accent-soft);color:var(--accent)}
 .chip--mute{background:var(--surface-2);color:var(--text-2)}
 
+/* Swipe-to-dismiss a spent mandate. The gesture is a shortcut; the Dismiss
+   button beside it is the accessible path, so this is never gesture-only. */
+.autopoll{align-self:center;font-size:var(--t-12);color:var(--text-3);font-variant-numeric:tabular-nums}
+.hint-swipe{font-size:var(--t-12);color:var(--text-3);align-self:center}
+.row.swipeable{touch-action:pan-y;-webkit-user-select:none;user-select:none;
+  transition:transform var(--dur) var(--ease),opacity var(--dur) var(--ease)}
+.row.swiping{opacity:.55;background:var(--danger-soft)}
+.row.dragging{transition:none}
+
 /* ── Cards ─────────────────────────────────────────────────────── */
 .cardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:12px}
 .paycard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);padding:15px;
@@ -330,6 +339,9 @@ dialog.cmdk::backdrop{background:rgba(10,11,14,.5)}
 .toast svg{flex:none;margin-top:1px;color:var(--tone,var(--accent))}
 .toast b{display:block}
 .toast em{display:block;font-style:normal;color:var(--text-2);margin-top:1px}
+.toast .undo{margin-left:auto;align-self:center;flex:none;background:transparent;border:none;
+  color:var(--accent);font-size:var(--t-13);font-weight:700;cursor:pointer;padding:4px 6px}
+.toast .undo:hover{text-decoration:underline}
 .toast--ok{--tone:var(--ok)}
 .toast--err{--tone:var(--danger)}
 
@@ -456,6 +468,7 @@ dialog.cmdk::backdrop{background:rgba(10,11,14,.5)}
           <div class="sec-h">
             <h3>Standing authority</h3>
             <span class="spacer" style="flex:1"></span>
+            <button class="btn btn--sm" id="swept-toggle" type="button" aria-pressed="false" hidden></button>
             <div class="seg" role="group" aria-label="Filter by frequency">
               <button type="button" data-filter="all" aria-pressed="true">All</button>
               <button type="button" data-filter="one_time" aria-pressed="false">One-time</button>
@@ -520,6 +533,7 @@ dialog.cmdk::backdrop{background:rgba(10,11,14,.5)}
             <p>Track a merchant variant’s live price. Quoting opens your approval page. It never pays by itself.</p>
           </div>
           <div class="tools">
+            <span class="autopoll" id="mon-auto" aria-live="polite"></span>
             <button class="btn" id="mon-poll-all" type="button">Poll all prices</button>
             <button class="btn btn--primary" id="mon-new" type="button" aria-expanded="false" aria-controls="mon-form">Watch a product</button>
           </div>
@@ -687,12 +701,18 @@ function skeleton(n) {
 function empty(icon, title, body, action) {
   return `<div class="empty">${icon}<b>${esc(title)}</b><p>${esc(body)}</p>${action || ''}</div>`
 }
-function toast(tone, head, detail) {
+function toast(tone, head, detail, action) {
   const el = document.createElement('div')
   el.className = 'toast toast--' + tone
   el.innerHTML = `${tone === 'err' ? I.alert : I.ok}<span><b>${esc(head)}</b>${detail ? `<em>${esc(detail)}</em>` : ''}</span>`
+  if (action) {
+    const b = document.createElement('button')
+    b.type = 'button'; b.className = 'undo'; b.textContent = action.label
+    b.addEventListener('click', () => { el.remove(); action.run() })
+    el.appendChild(b)
+  }
   $('toasts').appendChild(el)
-  setTimeout(() => el.remove(), 5200)
+  setTimeout(() => el.remove(), action ? 9000 : 5200)
 }
 function askConfirm(btn, question, onYes) {
   const host = btn.parentElement
@@ -786,6 +806,63 @@ const isRecurring = (m) => {
   return !!f && f !== 'one_time'
 }
 const isLive = (m) => ['active', 'paused'].includes(String(m.status || '').toLowerCase())
+
+/* Spent mandates can be swept out of the list. Prava has no delete-mandate
+   API, so this is a local hide, kept per-device in localStorage. */
+const SWEPT_KEY = 'sweptMandates'
+const TERMINAL = ['cancelled', 'expired', 'consumed']
+const isTerminal = (m) => TERMINAL.includes(String(m.status || '').toLowerCase())
+const mandateKey = (m) => String(m.id || m.mandateId || '')
+let SHOW_SWEPT = false
+function sweptSet() {
+  try { return new Set(JSON.parse(localStorage.getItem(SWEPT_KEY) || '[]')) } catch { return new Set() }
+}
+function saveSwept(set) {
+  try { localStorage.setItem(SWEPT_KEY, JSON.stringify([...set])) } catch { /* storage blocked */ }
+}
+function sweepMandate(m) {
+  const key = mandateKey(m)
+  if (!key) return
+  const set = sweptSet(); set.add(key); saveSwept(set)
+  renderMandates(); renderHome(); paintCounts()
+  toast('ok', 'Mandate dismissed', 'Hidden on this device only.', {
+    label: 'Undo',
+    run: () => { const s = sweptSet(); s.delete(key); saveSwept(s); renderMandates(); renderHome(); paintCounts() },
+  })
+}
+
+/* Pointer-drag shortcut for the same action. Vertical scrolling always wins
+   until the horizontal intent is unambiguous. */
+function attachSwipe(row, m) {
+  let startX = null, startY = null, dx = 0, engaged = false
+  row.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (e.target.closest('button, a')) return
+    startX = e.clientX; startY = e.clientY; dx = 0; engaged = false
+  })
+  row.addEventListener('pointermove', (e) => {
+    if (startX === null) return
+    dx = e.clientX - startX
+    const dy = e.clientY - startY
+    if (!engaged && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      engaged = true
+      row.classList.add('dragging', 'swiping')
+      try { row.setPointerCapture(e.pointerId) } catch { /* capture unsupported */ }
+    }
+    if (engaged) row.style.transform = `translateX(${Math.max(-96, Math.min(96, dx))}px)`
+  })
+  const release = () => {
+    if (startX === null) return
+    const fired = engaged && Math.abs(dx) > 72
+    row.classList.remove('dragging', 'swiping')
+    row.style.transform = ''
+    startX = null; engaged = false
+    if (fired) sweepMandate(m)
+  }
+  row.addEventListener('pointerup', release)
+  row.addEventListener('pointercancel', release)
+  row.addEventListener('lostpointercapture', release)
+}
 
 function paintCounts() {
   ROUTES.forEach(r => {
@@ -899,7 +976,18 @@ function monRow(m) {
 /* ── Wallet ────────────────────────────────────────────────────── */
 function renderMandates() {
   const body = $('mandates-body')
-  const list = DATA.mandates.filter(m => FILTER === 'all' ? true : FILTER === 'recurring' ? isRecurring(m) : !isRecurring(m))
+  const swept = sweptSet()
+  const hiddenCount = DATA.mandates.filter(m => isTerminal(m) && swept.has(mandateKey(m))).length
+  const kept = SHOW_SWEPT ? DATA.mandates
+    : DATA.mandates.filter(m => !(isTerminal(m) && swept.has(mandateKey(m))))
+  const list = kept.filter(m => FILTER === 'all' ? true : FILTER === 'recurring' ? isRecurring(m) : !isRecurring(m))
+
+  // Dismissing is a local hide, so there must always be a way back.
+  const toggle = $('swept-toggle')
+  toggle.hidden = hiddenCount === 0
+  toggle.textContent = SHOW_SWEPT ? 'Hide dismissed' : `Show ${hiddenCount} dismissed`
+  toggle.setAttribute('aria-pressed', String(SHOW_SWEPT))
+
   if (!DATA.mandates.length) {
     body.innerHTML = empty(I.wallet, 'The agent holds no authority',
       'Until you grant a mandate it can research and quote, but not charge.',
@@ -908,14 +996,21 @@ function renderMandates() {
     if (g) g.addEventListener('click', () => openMandate(true))
     return
   }
-  if (!list.length) { body.innerHTML = empty(I.wallet, 'Nothing in this filter', 'You have mandates, but none of this frequency.'); return }
+  if (!list.length) {
+    body.innerHTML = empty(I.wallet, hiddenCount ? 'Nothing left to show' : 'Nothing in this filter',
+      hiddenCount ? 'Every mandate in this filter has been dismissed on this device.'
+        : 'You have mandates, but none of this frequency.')
+    return
+  }
   body.innerHTML = list.map(m => {
     const approved = Number(m.approvedAmount) || 0
     const remaining = m.remaining == null ? null : Number(m.remaining)
     const used = remaining == null ? null : Math.max(0, approved - remaining)
     const pct = approved > 0 && used != null ? Math.min(100, (used / approved) * 100) : 0
+    const spent = isTerminal(m)
+    const dismissed = spent && swept.has(mandateKey(m))
     return `
-      <div class="row">
+      <div class="row${spent ? ' swipeable' : ''}" data-key="${esc(mandateKey(m))}">
         <span class="glyph">${isRecurring(m) ? I.repeat : I.bolt}</span>
         <div><p class="t">${esc(m.merchantName || 'Merchant')}</p>
           <p class="d">${esc(isRecurring(m) ? (m.recurringFrequency || 'recurring') : 'one-time')} · ${m.chargeCount || 0} charge${m.chargeCount === 1 ? '' : 's'}${m.renewsAt ? ' · renews ' + esc(date(m.renewsAt)) : ''}</p></div>
@@ -924,14 +1019,35 @@ function renderMandates() {
           <div class="meter" role="img" aria-label="${pct.toFixed(0)} percent of ${esc(money(approved, m.currency))} spent"><i style="transform:scaleX(${(pct / 100).toFixed(4)})"></i></div>
           <p class="d" style="margin-top:6px">${esc(money(used == null ? 0 : used, m.currency))} spent of ${esc(money(approved, m.currency))} approved</p>
         </div>
+        ${spent ? `<div class="acts">${dismissed
+          ? `<button class="btn btn--sm" type="button" data-restore>Restore</button><span class="hint-swipe">Dismissed on this device</span>`
+          : `<button class="btn btn--sm" type="button" data-dismiss>Dismiss</button><span class="hint-swipe">This mandate is spent</span>`}</div>` : ''}
       </div>`
   }).join('')
+
+  // Wire the gesture and its accessible equivalent to the same action.
+  const byKey = new Map(kept.map(m => [mandateKey(m), m]))
+  body.querySelectorAll('.row[data-key]').forEach(row => {
+    const m = byKey.get(row.dataset.key)
+    if (!m) return
+    const dismiss = row.querySelector('[data-dismiss]')
+    if (dismiss) {
+      dismiss.addEventListener('click', () => sweepMandate(m))
+      attachSwipe(row, m)
+    }
+    const restore = row.querySelector('[data-restore]')
+    if (restore) restore.addEventListener('click', () => {
+      const s = sweptSet(); s.delete(mandateKey(m)); saveSwept(s)
+      renderMandates(); renderHome(); paintCounts()
+    })
+  })
 }
 document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
   FILTER = b.dataset.filter
   document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', String(x === b)))
   renderMandates()
 }))
+$('swept-toggle').addEventListener('click', () => { SHOW_SWEPT = !SHOW_SWEPT; renderMandates() })
 
 function renderCards() {
   const body = $('cards-body')
@@ -1082,14 +1198,62 @@ function renderMonitors() {
   }))
   body.querySelectorAll('[data-checkout]').forEach(b => b.addEventListener('click', () => autoCheckout(b)))
 }
-$('mon-poll-all').addEventListener('click', async () => {
-  const btn = $('mon-poll-all'); btn.disabled = true
-  say($('mon-msg'), 'busy', 'Polling every watched product…', '')
+/* ── Automatic price polling ───────────────────────────────────── */
+const POLL_MS = 5 * 60 * 1000
+let lastPoll = null
+let polling = false
+
+function paintPollAge() {
+  const el = $('mon-auto')
+  if (!DATA.monitors.length) { el.textContent = ''; return }
+  if (polling) { el.textContent = 'Checking prices…'; return }
+  if (!lastPoll) { el.textContent = 'Auto-checks every 5 min'; return }
+  const secs = Math.round((Date.now() - lastPoll) / 1000)
+  const ago = secs < 60 ? 'just now'
+    : secs < 3600 ? Math.floor(secs / 60) + ' min ago'
+    : Math.floor(secs / 3600) + ' h ago'
+  el.textContent = `Checked ${ago} · every 5 min`
+}
+
+async function pollAllPrices(manual) {
+  if (polling || !DATA.monitors.length) return
+  polling = true
+  paintPollAge()
+  if (manual) say($('mon-msg'), 'busy', 'Polling every watched product…', '')
+  let failed = 0
   try {
-    for (const m of DATA.monitors) { try { await fetch('/api/monitors/' + m.id + '/refresh', { method: 'POST' }) } catch { /* keep going */ } }
-    clearMsg($('mon-msg')); toast('ok', 'All prices refreshed', '')
-    await loadMonitors(); renderMonitors(); renderHome()
-  } catch (e) { say($('mon-msg'), 'err', "Couldn't refresh all prices", e.message) } finally { btn.disabled = false }
+    for (const m of DATA.monitors) {
+      try { await fetch('/api/monitors/' + m.id + '/refresh', { method: 'POST' }) } catch { failed++ }
+    }
+    lastPoll = Date.now()
+    await loadMonitors()
+    renderMonitors(); renderHome()
+    if (manual) {
+      clearMsg($('mon-msg'))
+      if (failed) toast('err', `${failed} price${failed === 1 ? '' : 's'} could not be checked`, 'The merchant may be unreachable.')
+      else toast('ok', 'All prices refreshed', '')
+    }
+  } catch (e) {
+    if (manual) say($('mon-msg'), 'err', "Couldn't refresh all prices", e.message)
+  } finally {
+    polling = false
+    paintPollAge()
+  }
+}
+
+$('mon-poll-all').addEventListener('click', async () => {
+  const btn = $('mon-poll-all')
+  btn.disabled = true
+  try { await pollAllPrices(true) } finally { btn.disabled = false }
+})
+
+// Never poll a tab nobody is looking at; catch up once it comes back.
+setInterval(() => { if (!document.hidden) pollAllPrices(false) }, POLL_MS)
+setInterval(paintPollAge, 30000)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return
+  paintPollAge()
+  if (lastPoll && Date.now() - lastPoll >= POLL_MS) pollAllPrices(false)
 })
 async function autoCheckout(btn) {
   btn.disabled = true
@@ -1228,7 +1392,7 @@ async function refreshAll() {
     ])
   } finally {
     renderHome(); renderCards(); renderMandates(); renderMonitors(); renderCart(); renderLedger()
-    paintCounts()
+    paintCounts(); paintPollAge()
     btn.dataset.busy = 'false'; btn.disabled = false
   }
 }

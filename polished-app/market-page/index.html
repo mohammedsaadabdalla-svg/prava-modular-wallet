@@ -197,6 +197,24 @@ button,input,textarea,select{font:inherit;color:inherit}
 .starter span{color:var(--text-3);font-size:13px}
 @media (prefers-reduced-motion:reduce){.starter:hover{transform:none}}
 
+/* ── ask_user form ─────────────────────────────────────────────── */
+.askform{background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-3);
+  padding:16px 18px;max-width:520px;display:flex;flex-direction:column;gap:14px}
+.askform-q{font-size:15px;font-weight:600;line-height:1.4}
+.askform-fields{display:flex;flex-direction:column;gap:12px}
+.askform-f{display:flex;flex-direction:column;gap:5px}
+.askform-f label{font-size:12.5px;font-weight:600;color:var(--text-2)}
+.askform-f label .req{color:var(--danger)}
+.askform-f input,.askform-f select{width:100%;padding:9px 11px;background:var(--bg);color:var(--text);
+  border:1px solid var(--line-strong);border-radius:var(--r-1);font-size:14.5px}
+.askform-f input:focus,.askform-f select:focus{outline:none;border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--accent-soft)}
+.askform-f [aria-invalid="true"]{border-color:var(--danger)}
+.askform-err{font-size:12.5px;color:var(--danger)}
+.askform-err[hidden]{display:none}
+.askform-acts{display:flex;gap:8px}
+.askform-acts .btn{padding:9px 15px}
+
 /* ── Checkout card: the money moment ───────────────────────────── */
 .checkout{
   background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-3);
@@ -554,6 +572,118 @@ function showWelcome() {
   thread.classList.add('is-empty')
 }
 
+/* ── ask_user: a structured form, not a plain-text question ────── */
+function renderInteractive(data) {
+  clearWelcome()
+  const fields = (Array.isArray(data.fields) ? data.fields : []).slice(0, 5)
+  if (!fields.length) return
+
+  const form = document.createElement('form')
+  form.className = 'askform'
+  form.noValidate = true
+
+  const uid = 'ask' + Math.random().toString(36).slice(2, 8)
+  const head = document.createElement('p')
+  head.className = 'askform-q'
+  head.id = uid + '-q'
+  head.textContent = data.question || 'The agent needs a few details'
+  form.setAttribute('aria-labelledby', head.id)
+  form.appendChild(head)
+
+  const wrap = document.createElement('div')
+  wrap.className = 'askform-fields'
+  fields.forEach((f, i) => {
+    const id = `${uid}-${i}`
+    const row = document.createElement('div')
+    row.className = 'askform-f'
+
+    const label = document.createElement('label')
+    label.htmlFor = id
+    label.textContent = f.label || f.id || 'Value'
+    if (f.required !== false) {
+      const star = document.createElement('span')
+      star.className = 'req'
+      star.textContent = '*'
+      star.setAttribute('aria-hidden', 'true')
+      label.append(' ', star)
+    }
+
+    let control
+    if (f.type === 'select') {
+      control = document.createElement('select')
+      const blank = document.createElement('option')
+      blank.value = ''
+      blank.textContent = 'Choose…'
+      control.appendChild(blank)
+      ;(Array.isArray(f.options) ? f.options : []).forEach(o => {
+        const opt = document.createElement('option')
+        opt.value = String(o)
+        opt.textContent = String(o)
+        control.appendChild(opt)
+      })
+    } else {
+      control = document.createElement('input')
+      control.type = f.type === 'number' ? 'number' : f.type === 'email' ? 'email' : 'text'
+    }
+    control.id = id
+    control.dataset.field = f.id
+    if (f.required !== false) control.required = true
+
+    const err = document.createElement('p')
+    err.className = 'askform-err'
+    err.id = id + '-err'
+    err.hidden = true
+    control.setAttribute('aria-describedby', err.id)
+
+    row.append(label, control, err)
+    wrap.appendChild(row)
+  })
+  form.appendChild(wrap)
+
+  const acts = document.createElement('div')
+  acts.className = 'askform-acts'
+  const submitBtn = document.createElement('button')
+  submitBtn.type = 'submit'
+  submitBtn.className = 'btn btn--primary'
+  submitBtn.textContent = 'Send answers'
+  acts.appendChild(submitBtn)
+  form.appendChild(acts)
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const answers = {}
+    let firstBad = null
+    fields.forEach((f, i) => {
+      const el = form.querySelector(`#${uid}-${i}`)
+      const err = form.querySelector(`#${uid}-${i}-err`)
+      const val = (el.value || '').trim()
+      const bad = f.required !== false && !val
+      el.setAttribute('aria-invalid', String(bad))
+      err.hidden = !bad
+      if (bad) {
+        err.textContent = `${f.label || 'This'} is required.`
+        if (!firstBad) firstBad = el
+      }
+      answers[f.id] = val
+    })
+    if (firstBad) { firstBad.focus(); return }
+
+    // The agent reads the answers as the user's next turn. Skipped optional
+    // fields are left out rather than sent as empty noise.
+    const summary = fields
+      .filter(f => answers[f.id])
+      .map(f => `${f.label || f.id}: ${answers[f.id]}`)
+      .join(', ')
+    form.remove()
+    submit(summary)
+  })
+
+  log.appendChild(form)
+  toBottom(true)
+  const first = form.querySelector('input, select')
+  if (first) first.focus()
+}
+
 /* ── Checkout card ─────────────────────────────────────────────── */
 function renderCheckoutCard(view) {
   clearWelcome()
@@ -732,8 +862,9 @@ $('new-session').addEventListener('click', () => {
   input.focus()
 })
 
-async function submit() {
-  const text = input.value.trim()
+// overrideText lets the ask_user form submit its answers without touching the box.
+async function submit(overrideText) {
+  const text = (overrideText !== undefined ? overrideText : input.value).trim()
   if (!text || streaming) return
   input.value = ''
   grow()
@@ -771,6 +902,11 @@ async function submit() {
           if (thinking) thinking.querySelector('span').textContent = data.message
           else thinking = addEvent(data.message)
         }
+        break
+      case 'agent.interactive':
+        // ask_user: the agent needs specific values before it can continue.
+        if (thinking) { thinking.remove(); thinking = null }
+        renderInteractive(data)
         break
       case 'agent.error':
         if (thinking) { thinking.remove(); thinking = null }
