@@ -29,8 +29,9 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 .row{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid #1a2130}
 .row:last-child{border-bottom:none}
 .row:hover{background:#18202d}
-.row.swipeable{cursor:grab;transition:opacity .25s,transform .15s}
+.row.swipeable{cursor:grab;transition:opacity .25s,transform .2s;touch-action:pan-y;-webkit-user-select:none;user-select:none;position:relative;overflow:hidden}
 .row.swipeable:active{cursor:grabbing}
+.row.swipeable.swiping{opacity:.4;background:#3d1f1f}
 .ic{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
 .ic.blue{background:#1b3a6b;color:#7fb0ff}
 .ic.green{background:#153528;color:#4fd187}
@@ -316,22 +317,39 @@ function attachSwipe(container) {
   container.querySelectorAll('.row.swipeable').forEach(row => {
     if (row._swipe) return
     row._swipe = true
-    let startX = null, startY = null, startTime = 0
+    let startX = null, startY = null, dx = 0
     row.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse' && e.button !== 0) return
-      startX = e.clientX; startY = e.clientY; startTime = Date.now()
+      startX = e.clientX; startY = e.clientY; dx = 0
       row.setPointerCapture(e.pointerId)
     })
     row.addEventListener('pointermove', e => {
       if (startX === null) return
-      const dx = e.clientX - startX
+      dx = e.clientX - startX
       const dy = e.clientY - startY
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        sweepMandate(row.dataset.id)
-        startX = null
+      // Only engage the gesture once the horizontal intent is clear.
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+        row.style.transform = `translateX(${dx > 0 ? Math.min(dx, 90) : Math.max(dx, -90)}px)`
+        row.classList.add('swiping')
       }
     })
-    row.addEventListener('pointerup', () => { startX = null })
+    const release = (e) => {
+      if (startX === null) return
+      row.style.transform = ''
+      row.classList.remove('swiping')
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs((e.clientY || startY) - startY) * 1.2) {
+        sweepMandate(row.dataset.id)
+      }
+      startX = null
+    }
+    row.addEventListener('pointerup', release)
+    row.addEventListener('pointercancel', () => { startX = null; row.style.transform = ''; row.classList.remove('swiping') })
+    // Also allow clicking the hint to remove.
+    row.addEventListener('click', e => {
+      if (e.target.closest('.amt')) return
+      const hint = row.querySelector('.ri em')
+      if (hint && e.target === hint) sweepMandate(row.dataset.id)
+    })
   })
 }
 
