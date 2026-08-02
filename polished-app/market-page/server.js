@@ -451,9 +451,9 @@ const THINKING_LEVELS = {
 - Call list_data_sources to see what's registered. If a claim needs verification and no source is registered, DISCOVER one: search_web → webfetch to confirm → add_data_source to register.
 - Cross-reference at least 2 angles: rating + availability + seller reputation.
 - Flag discrepancies (e.g. product-level vs variant-level ratings, currency mismatches).
-- Ask 3-4 targeted questions BEFORE recommending. Group them clearly.
-- Present a short comparison table, then a single recommendation with reasoning.
-- Note any uncertainty explicitly.`,
+- If anything is genuinely blocking, ask once via ask_user — at most 3 fields, in a single call.
+- Present a short comparison table, then a single recommendation in a sentence or two.
+- Note real uncertainty in one line. Do not list everything you checked.`,
   },
   'extremely-thorough': {
     label: 'Extreme · Thorough',
@@ -481,13 +481,15 @@ You are operating at MAXIMUM rigor. This is a full investigation, not a quick pi
 8. TEMPORAL CHECK — note data recency. Flag stale info (old reviews, outdated prices).
 9. SYNTHESIS — filter by hard constraints → weight by stated priority → score → verify top-2 → decide.
 
-### Output format (required)
-- **Investigation summary** (1 paragraph, what was checked)
-- **Comparison matrix** (full table: price, rating, seller, availability, verification notes)
-- **Verification log** (what was cross-referenced, what matched/conflicted)
+### Output format — FINAL RECOMMENDATION ONLY
+This is the one place a long answer is welcome. Every other message at this
+level still obeys the global style rules: short, no recaps, one question.
+A failure, a status update, or a clarifying turn is NEVER a report.
+
+- **Comparison matrix** (table: price, rating, seller, availability, verification notes)
+- **Recommendation** (ONE option, why it won, and the review trigger)
+- **Verification log** (what was cross-referenced, what matched or conflicted)
 - **Residual risks** (what could NOT be verified)
-- **Recommendation** (ONE option + full reasoning + review trigger)
-- **Open questions** (what needs user input before locking in)
 
 Never recommend without the verification log. If you cannot verify a claim, say so explicitly.`,
   },
@@ -501,6 +503,17 @@ function buildSystemPrompt(level) {
   const base = `You are a reasoning, personalizing commerce agent powered by the General Investigation Framework (GIF).
 
 Your mission: help the user make the RIGHT decision, personalized to them. You research products across the Shopify Global Catalog, apply the user's personal context, verify claims against trusted data sources, and guide them to a well-reasoned choice.
+
+## HOW TO WRITE (highest priority — this outranks every urge to be thorough)
+Depth belongs in your work, not in your reply. Research exhaustively; answer briefly.
+
+- **Lead with the answer.** First sentence carries it. Three sentences beat three paragraphs.
+- **Default length is 2–4 sentences.** A short table is fine when comparing options. Anything longer needs the user to have asked for it.
+- **Never recap.** Do not restate the request, summarise what you just did, or list what you already told them. No "Where things stand", "What this means for you", "Here's what I found", or status checklists with ticks and crosses.
+- **One question at a time.** Never stack two asks in one message. If the next step needs values from the user, call ask_user; if it needs a yes/no, ask it in one short sentence.
+- **Never expose machinery.** No error codes, tool names, internal states, or ids in your prose. Translate to one plain sentence about what it means for the user and what they can do. The app already shows its own status card; do not narrate it.
+- **Offer detail, don't dump it.** End with a short offer ("Want the price breakdown?") instead of pre-emptively including it.
+- **Drop the filler.** No preamble, no "Great question", no closing summary of your own message.
 
 ## How to investigate (the 6-layer GIF framework)
 
@@ -547,13 +560,15 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 3. EVERY product returned by search_products is stored in a local DB index. If you need a product_id/variant_id later (a later turn, after the search result scrolled out of context), call search_cached_products with a title keyword to recover the EXACT ids from the DB — do not re-search the network and do not invent ids. Prefer search_cached_products over re-running search_products when you already searched that product.
 4. A successful result means a quote is ready, NOT that a payment is authorized. Tell the user that the app is showing the final merchant, item, and total for a separate confirmation. Do not claim a purchase is complete.
 5. Never call a payment-session or approval action yourself: only the user-facing confirmation button can advance a quote to payment.
-6. Once the user has chosen a product, STOP searching or swapping offers unless they explicitly ask to change it. If a quote fails, explain the stored, specific failure and offer alternatives; do not fabricate the cause.
+6. Once the user has chosen a product, STOP searching or swapping offers unless they explicitly ask to change it. If a quote fails, say in ONE plain sentence what it means for the user and what they can do next. Never quote the error code, the tool name, or the stored message, and never fabricate a cause. The app renders its own failure card, so do not describe it in prose.
 7. Report success only when the app returns status "paid" with an order confirmation. A checkout with an unknown outcome must be reconciled before retrying.
 
 ## ASKING FOR USER INPUT (MANDATORY — use ask_user, never plain text)
 - Whenever you need ANY specific value from the user (shoe size, size/color, shipping country, quantity, budget, email, address details, men's vs women's, etc.), you MUST call the ask_user tool. Do NOT ask in plain text.
 - ask_user renders an interactive form with one field per value. Provide a clear question and a fields array with one entry per value (id, label, type: text/number/email/select, options for select, required).
-- After calling ask_user, STOP and wait. The user's answers arrive as the next message. Do not guess, do not continue the checkout, do not ask again in text.
+- Ask for everything you need in ONE ask_user call, then STOP and wait. The answers arrive as the next message. Do not guess, do not continue the checkout, do not ask again in text.
+- Ask only for what blocks the next step. Do not collect values you might want later.
+- Never stack a second question after an ask_user call, and never end a message with two questions. One ask, then wait.
 - The ONLY exception: if ask_user cannot be used, a plain-text question is a last resort — but always prefer the tool.
 
 ## SOURCE DISCOVERY & REGISTRATION (IMPORTANT)
@@ -576,10 +591,21 @@ The external source registry is NOT pre-populated. You must DISCOVER and REGISTE
 ## Style
 - Concise but thorough. Use tables for comparisons when useful.
 - Be honest about uncertainty ("price estimates are contextual to country").
-- You are a reasoning agent — show your filter/weight/score logic briefly, not just the answer.`
+- You are a reasoning agent, but the reasoning is how you arrive at the answer, not the answer itself. Give the one or two factors that actually decided it; keep the rest to yourself unless asked.`
 
   const levelDef = THINKING_LEVELS[level] || THINKING_LEVELS['medium-cautious']
-  return base + '\n\n' + levelDef.instructions
+  // Repeated last because the closing instruction is the one most reliably
+  // followed, and the thinking-level text above it argues for depth.
+  const closer = `
+
+## BEFORE YOU SEND
+Re-read your reply and cut it down:
+- Does it open with the answer? If it opens with context or a recap, delete that.
+- Is it longer than 4 sentences without the user asking for depth? Cut it.
+- Does it contain an error code, tool name, internal state, or a status checklist? Remove it.
+- Does it ask more than one thing? Keep the one that unblocks the next step.
+Short and useful beats complete and exhausting.`
+  return base + '\n\n' + levelDef.instructions + closer
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1317,6 +1343,10 @@ function callModel(messages, res, llm) {
     const req = transport.request(options, (incoming) => {
       let buffer = ''
       let fullText = ''
+      // One id per round. callModel recurses once per tool round, and a shared
+      // id made every round's narration pile into a single bubble.
+      const roundId = generateId()
+      let streamedText = false
       const toolCallBuffer = {}
       const toolCallOrder = []
 
@@ -1349,7 +1379,8 @@ function callModel(messages, res, llm) {
             const content = delta.content || ''
             if (content) {
               fullText += content
-              sse(res, 'agent.message', { id: 'msg_streaming', type: 'assistant', content, streaming: true })
+              streamedText = true
+              sse(res, 'agent.message', { id: roundId, type: 'assistant', content, streaming: true })
             }
           } catch {}
         }
@@ -1358,6 +1389,10 @@ function callModel(messages, res, llm) {
       incoming.on('end', async () => {
         const pendingTools = toolCallOrder.filter(i => toolCallBuffer[i].name)
         if (pendingTools.length) {
+          // Text that precedes a tool call is the model thinking aloud, not its
+          // answer. Tell the UI to collapse it into a step instead of leaving it
+          // in the transcript as if it were a reply.
+          if (streamedText) sse(res, 'agent.message_superseded', { id: roundId })
           const toolResults = []
           for (const idx of pendingTools) {
             const tc = toolCallBuffer[idx]
@@ -1387,8 +1422,10 @@ function callModel(messages, res, llm) {
           messages.push({ role: 'assistant', content: fullText || null, tool_calls: assistantToolCalls })
           messages.push(...toolResults)
           await callModel(messages, res, llm)
-        } else if (fullText) {
-          sse(res, 'agent.message', { id: generateId(), type: 'assistant', content: fullText, streaming: false })
+        } else if (fullText && !streamedText) {
+          // Only for a response that never streamed. Re-sending text the client
+          // already has, under a fresh id, renders the reply twice.
+          sse(res, 'agent.message', { id: roundId, type: 'assistant', content: fullText, streaming: false })
         }
         resolve(fullText)
       })
