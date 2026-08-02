@@ -281,6 +281,20 @@ async function handleStartPurchase(args) {
     const ref = args.reference || 'gif_' + Date.now()
     const r = await prava.chargeMandate(args.mandate_id, args.amount, ref)
     if (!r.success) return JSON.stringify({ error: r.error })
+    db.recordOrder({
+      order_id: r.data.orderId || null,
+      session_id: null,
+      transaction_id: r.data.transactionId || null,
+      mandate_id: args.mandate_id,
+      user_id: args.user_id || 'demo_user',
+      type: 'mandate_charge',
+      amount: args.amount || null,
+      currency: args.currency || 'USD',
+      status: r.data.status || 'awaiting_result',
+      description: args.product_title || 'Mandate charge',
+      merchant: cfg.merchant.name,
+      source: 'agent',
+    })
     return JSON.stringify({
       mode: 'mandate_charge',
       mandateId: r.data.mandateId,
@@ -307,9 +321,22 @@ async function handleStartPurchase(args) {
   const s = r.data
   const approvalUrl = new URL(s.iframe_url)
   approvalUrl.searchParams.set('session_token', s.session_token)
+  db.recordOrder({
+    order_id: s.order_id || null,
+    session_id: s.session_id,
+    user_id: args.user_id || 'demo_user',
+    type: 'checkout',
+    amount: args.amount || null,
+    currency: args.currency || 'USD',
+    status: 'pending',
+    description: args.product_title || 'Purchase',
+    merchant: cfg.merchant.name,
+    source: 'agent',
+  })
   return JSON.stringify({
     mode: 'payment_session',
     session_id: s.session_id,
+    order_id: s.order_id || null,
     approval_url: approvalUrl.toString(),
     authorize_only: !!s.authorizeOnly,
     note: 'User must open approval_url and approve (passkey/OTP). Then poll payment status.',
@@ -346,8 +373,15 @@ async function callTool(name, args) {
       if (!r.success) return JSON.stringify({ error: r.error })
       // surface credentials + txn_ref_id for reporting
       const txn = r.data.transactions?.[0]?.line_items?.[0]
+      db.updateOrderBySession(args.session_id, {
+        orderId: r.data.order_id || null,
+        transactionId: r.data.transactions?.[0]?.txn_id || null,
+        txnRefId: txn?.txn_ref_id || null,
+        status: r.data.status || 'awaiting_result',
+      })
       return JSON.stringify({
         session_id: args.session_id,
+        order_id: r.data.order_id || null,
         status: r.data.status,
         token: txn?.token || null,
         dynamic_cvv: txn?.dynamic_cvv || null,
@@ -365,12 +399,14 @@ async function callTool(name, args) {
         amountPaid: args.amount_paid || null,
       })
       if (!r.success) return JSON.stringify({ error: r.error })
+      db.updateOrderBySession(args.session_id, { status: args.txn_status || 'APPROVED' })
       return JSON.stringify(r.data)
     }
     case 'report_mandate_charge': {
       if (!args.mandate_id || !args.transaction_id || !args.amount) return JSON.stringify({ error: 'mandate_id, transaction_id, and amount required' })
       const r = await prava.reportCharge(args.mandate_id, args.transaction_id, args.txn_status || 'APPROVED', args.amount)
       if (!r.success) return JSON.stringify({ error: r.error })
+      db.updateOrderByTxn(args.transaction_id, { status: args.txn_status || 'APPROVED' })
       return JSON.stringify(r.data)
     }
     default: return JSON.stringify({ error: 'Unknown tool: ' + name })
@@ -598,6 +634,20 @@ async function handle(req, res) {
       merchant: { name: 'wallet', url: cfg.merchant.url, country_code_iso2: cfg.merchant.country },
       product: [{ description: 'Card Enrollment', unit_price: '0.00', quantity: 1 }],
     })
+    if (r.success) {
+      db.recordOrder({
+        order_id: r.data.order_id || null,
+        session_id: r.data.session_id,
+        user_id: cfg.customerId,
+        type: 'card_enroll',
+        amount: '0.00',
+        currency: 'USD',
+        status: 'pending',
+        description: 'Card Enrollment',
+        merchant: 'wallet',
+        source: 'rest',
+      })
+    }
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   if (pathname === '/api/cards/delete' && method === 'POST') {
@@ -640,6 +690,20 @@ async function handle(req, res) {
       product: b.product || [{ description: b.description || 'Order', unit_price: b.amount || cfg.mandateAmount, quantity: b.quantity || 1, ...(b.product_id ? { product_id: b.product_id } : {}) }],
       effectiveUntilMinutes: b.effective_until_minutes || null,
     })
+    if (r.success) {
+      db.recordOrder({
+        order_id: r.data.order_id || null,
+        session_id: r.data.session_id,
+        user_id: cfg.customerId,
+        type: 'mandate_setup',
+        amount: b.amount || cfg.mandateAmount,
+        currency: b.currency || 'USD',
+        status: 'pending',
+        description: b.description || `Mandate setup (${b.recurring_frequency || 'monthly'})`,
+        merchant: cfg.merchant.name,
+        source: 'rest',
+      })
+    }
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const mandateMatch = pathname.match(/^\/api\/mandate\/([^/]+)$/)
@@ -650,6 +714,22 @@ async function handle(req, res) {
   if (chargeMatch && method === 'POST') {
     const b = await readBody(req)
     const r = await prava.chargeMandate(chargeMatch[1], b.amount, b.reference)
+    if (r.success) {
+      db.recordOrder({
+        order_id: r.data.orderId || null,
+        session_id: null,
+        transaction_id: r.data.transactionId || null,
+        mandate_id: chargeMatch[1],
+        user_id: cfg.customerId,
+        type: 'mandate_charge',
+        amount: b.amount,
+        currency: b.currency || 'USD',
+        status: r.data.status || 'awaiting_result',
+        description: b.description || 'Mandate charge',
+        merchant: cfg.merchant.name,
+        source: 'rest',
+      })
+    }
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const reportMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/charges\/([^/]+)\/report$/)
@@ -684,11 +764,35 @@ async function handle(req, res) {
       product: [{ description: b.product_title || 'Purchase', unit_price: b.amount, quantity: b.quantity || 1, ...(b.product_id ? { product_id: b.product_id } : {}) }],
       effectiveUntilMinutes: b.effective_until_minutes || null,
     })
+    if (r.success) {
+      db.recordOrder({
+        order_id: r.data.order_id || null,
+        session_id: r.data.session_id,
+        user_id: cfg.customerId,
+        type: 'checkout',
+        amount: b.amount,
+        currency: b.currency || 'USD',
+        status: 'pending',
+        description: b.product_title || b.description || 'Purchase',
+        merchant: cfg.merchant.name,
+        source: 'rest',
+      })
+    }
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const sessionResultMatch = pathname.match(/^\/api\/session\/([^/]+)\/result$/)
   if (sessionResultMatch && method === 'GET') {
-    const r = await prava.getPaymentResult(sessionResultMatch[1]); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+    const r = await prava.getPaymentResult(sessionResultMatch[1])
+    if (r.success) {
+      const txn = r.data.transactions?.[0]?.line_items?.[0]
+      db.updateOrderBySession(sessionResultMatch[1], {
+        orderId: r.data.order_id || null,
+        transactionId: r.data.transactions?.[0]?.txn_id || null,
+        txnRefId: txn?.txn_ref_id || null,
+        status: r.data.status || 'awaiting_result',
+      })
+    }
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const revokeMatch = pathname.match(/^\/api\/session\/([^/]+)\/revoke$/)
   if (revokeMatch && method === 'POST') {
@@ -707,6 +811,11 @@ async function handle(req, res) {
       productStatuses: b.product_statuses || null,
     })
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+
+  // ── Order ledger ──
+  if (pathname === '/api/orders' && method === 'GET') {
+    return ok(res, db.listOrders(Number(url.searchParams.get('limit') || 100)))
   }
 
   // ── Agent registration (Prava CLI) ──

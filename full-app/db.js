@@ -76,6 +76,32 @@ CREATE TABLE IF NOT EXISTS session_notes (
   content    TEXT,
   created_at TEXT
 );
+
+-- ── Order ledger: captures order_id / session_id / txn ids as they flow through
+--    the Prava lifecycle. Prava has no queryable order store — order_id is only
+--    returned transiently (session create, payment-result, mandate charge) and
+--    cannot be looked up after the session expires — so this table is the only
+--    surviving purchase history. ──
+CREATE TABLE IF NOT EXISTS orders (
+  order_id      TEXT PRIMARY KEY,
+  session_id    TEXT,
+  transaction_id TEXT,
+  txn_ref_id    TEXT,
+  mandate_id    TEXT,
+  user_id       TEXT,
+  type          TEXT,              -- checkout | mandate_setup | card_enroll | mandate_charge
+  amount        TEXT,
+  currency      TEXT DEFAULT 'USD',
+  status        TEXT,              -- pending | awaiting_result | completed | failed | approved | declined
+  description   TEXT,
+  merchant      TEXT,
+  source        TEXT,              -- rest | agent
+  created_at    TEXT,
+  updated_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_orders_session ON orders(session_id);
+CREATE INDEX IF NOT EXISTS idx_orders_txn ON orders(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC);
 `)
 
 const PROFILE = db.prepare('SELECT * FROM internal_passive_profile WHERE user_id = ?')
@@ -118,6 +144,20 @@ const INSERT_NOTE = db.prepare(`
   VALUES (?,?,?,?,?)
 `)
 const LIST_NOTES = db.prepare('SELECT * FROM session_notes WHERE session_id = ? ORDER BY created_at')
+
+// ── Orders (ledger) ──
+const UPSERT_ORDER = db.prepare(`
+  INSERT OR REPLACE INTO orders (order_id, session_id, transaction_id, txn_ref_id, mandate_id,
+    user_id, type, amount, currency, status, description, merchant, source, created_at, updated_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+`)
+const GET_ORDER = db.prepare('SELECT * FROM orders WHERE order_id = ?')
+const GET_ORDER_BY_SESSION = db.prepare('SELECT * FROM orders WHERE session_id = ? ORDER BY created_at DESC LIMIT 1')
+const GET_ORDER_BY_TXN = db.prepare('SELECT * FROM orders WHERE transaction_id = ? ORDER BY created_at DESC LIMIT 1')
+const LIST_ORDERS = db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ?')
+const UPDATE_ORDER_STATUS = db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?')
+const UPDATE_ORDER_TXN = db.prepare('UPDATE orders SET transaction_id = ?, updated_at = ? WHERE order_id = ?')
+const UPDATE_ORDER_TXNREF = db.prepare('UPDATE orders SET txn_ref_id = ?, updated_at = ? WHERE order_id = ?')
 
 function getProfile(userId = 'demo_user') {
   const row = PROFILE.get(userId)
@@ -201,6 +241,68 @@ function listNotes(sessionId) {
   return LIST_NOTES.all(sessionId)
 }
 
+// ── Orders (ledger) ──
+function n(v) { return v === undefined || v === null ? null : v }
+
+// Record an order as it appears in a Prava response. Upserts on order_id.
+// When order_id isn't known yet (session created but result not polled), the
+// caller passes a synthetic key so the row can be updated later by session_id.
+function recordOrder(o) {
+  const now = o.updated_at || new Date().toISOString()
+  const created = o.created_at || now
+  UPSERT_ORDER.run(
+    n(o.order_id), n(o.session_id), n(o.transaction_id), n(o.txn_ref_id), n(o.mandate_id),
+    n(o.user_id), n(o.type), n(o.amount), n(o.currency ?? 'USD'), n(o.status ?? 'pending'),
+    n(o.description), n(o.merchant), n(o.source ?? 'rest'), created, now,
+  )
+  return getOrder(o.order_id)
+}
+
+// Update an existing order's settlement status (and txn_ref_id) by session_id.
+// Returns true if a row was updated, false otherwise (e.g. order never recorded).
+function updateOrderBySession(sessionId, { status, txnRefId, transactionId, orderId } = {}) {
+  const row = GET_ORDER_BY_SESSION.get(sessionId)
+  if (!row) return false
+  if (orderId && orderId !== row.order_id) {
+    // order_id surfaced at payment-result — re-key the row to the real order_id.
+    UPSERT_ORDER.run(
+      n(orderId), n(row.session_id), n(transactionId ?? row.transaction_id),
+      n(txnRefId ?? row.txn_ref_id), n(row.mandate_id), n(row.user_id), n(row.type),
+      n(row.amount), n(row.currency), n(status ?? row.status), n(row.description),
+      n(row.merchant), n(row.source), n(row.created_at), new Date().toISOString(),
+    )
+    const old = row.order_id
+    db.exec(`DELETE FROM orders WHERE order_id = '${old.replace(/'/g, "''")}'`)
+    return true
+  }
+  UPDATE_ORDER_STATUS.run(status ?? row.status, new Date().toISOString(), row.order_id)
+  if (txnRefId) UPDATE_ORDER_TXNREF.run(txnRefId, new Date().toISOString(), row.order_id)
+  if (transactionId) UPDATE_ORDER_TXN.run(transactionId, new Date().toISOString(), row.order_id)
+  return true
+}
+
+// Update an order's status by its mandate transaction_id (mandate charges have no session).
+function updateOrderByTxn(transactionId, { status, txnRefId, orderId } = {}) {
+  const row = GET_ORDER_BY_TXN.get(transactionId)
+  if (!row) return false
+  UPDATE_ORDER_STATUS.run(status ?? row.status, new Date().toISOString(), row.order_id)
+  if (txnRefId) UPDATE_ORDER_TXNREF.run(txnRefId, new Date().toISOString(), row.order_id)
+  if (orderId && orderId !== row.order_id) {
+    db.prepare('UPDATE orders SET order_id = ?, updated_at = ? WHERE order_id = ?').run(orderId, new Date().toISOString(), row.order_id)
+  }
+  return true
+}
+
+function getOrder(orderId) {
+  if (!orderId) return null
+  const row = GET_ORDER.get(orderId)
+  return row || null
+}
+
+function listOrders(limit = 100) {
+  return LIST_ORDERS.all(limit)
+}
+
 // ── No seeded sources. The agent must DISCOVER authoritative sources
 //    via search_web + webfetch and register them with add_data_source. ──
 
@@ -216,4 +318,9 @@ export default {
   listDecisions,
   addNote,
   listNotes,
+  recordOrder,
+  updateOrderBySession,
+  updateOrderByTxn,
+  getOrder,
+  listOrders,
 }

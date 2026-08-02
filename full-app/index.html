@@ -72,6 +72,7 @@ a{color:#0071e3}
 <div class="tabs" id="tabs">
   <button class="tab active" data-tab="cards">Cards</button>
   <button class="tab" data-tab="mandates">Mandates</button>
+  <button class="tab" data-tab="orders">Orders</button>
   <button class="tab" data-tab="buy">Approve a Buy</button>
   <button class="tab" data-tab="agent">Agent</button>
   <button class="tab" data-tab="ucp">UCP Search</button>
@@ -196,6 +197,17 @@ a{color:#0071e3}
     <button class="btn btn-p btn-sm" id="mandate-refresh">Refresh</button>
     <div id="mandate-list">Loading...</div>
     <div id="mandate-detail" class="mono mt"></div>
+  </div>
+</div>
+
+<!-- Orders -->
+<div class="tc" id="tc-orders">
+  <div class="box">
+    <h3>Order Ledger</h3>
+    <p style="font-size:12px;color:#6e6e73;margin-bottom:8px">order_id / session_id / transaction ids captured as they flow through the Prava lifecycle. Prava has no queryable order store — this local ledger is the surviving purchase history.</p>
+    <button class="btn btn-p btn-sm" id="order-refresh">Refresh</button>
+    <div id="order-list">Loading...</div>
+    <div id="order-detail" class="mono mt"></div>
   </div>
 </div>
 
@@ -337,6 +349,21 @@ async function loadMandates(){try{
 }catch(e){$('mandate-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
 
 $('mandate-refresh').addEventListener('click',loadMandates)
+
+// ── Orders ──
+async function loadOrders(){try{
+  const r=await fetch(A+'/api/orders');const d=await r.json()
+  if(!Array.isArray(d)) throw new Error(d.error||'Failed')
+  const el=$('order-list')
+  if(!d.length){el.innerHTML='<p style=font-size:13px;color:#6e6e73>No orders recorded yet. Create a buy session or charge a mandate to populate the ledger.</p>';return}
+  el.innerHTML=d.map(o=>`<div class=row><div class=ri><div class=l>${(o.type||'order').toUpperCase()} — ${o.order_id||'no order_id yet'}</div><div class=d>${o.description||''}${o.amount?` · $${o.amount} ${o.currency}`:''}${o.session_id?` · ${o.session_id}`:''}${o.transaction_id?` · ${o.transaction_id}`:''} · ${new Date(o.created_at).toLocaleString()}</div></div>
+    <span class="badge">${o.status}</span>
+    <button class="btn btn-o btn-sm o-detail" data-id="${o.order_id}">Details</button></div>`).join('')
+  el.querySelectorAll('.o-detail').forEach(b=>b.addEventListener('click',async()=>{
+    $('order-detail').textContent=JSON.stringify(d.find(x=>x.order_id===b.dataset.id)||{},null,2)
+  }))
+}catch(e){$('order-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
+$('order-refresh').addEventListener('click',loadOrders)
 $('mandate-default').addEventListener('click',()=>{
   $('m-amount').value='10.00';$('m-currency').value='USD'
   $('m-frequency').value='monthly';$('m-scope').value='listed'
@@ -426,7 +453,7 @@ $('buy-start').addEventListener('click',async()=>{
     const d=await r.json()
     if(!d.session_id) throw new Error(d.error||'Failed')
     buySession=d
-    status($('buy-status'),'g','Session created: '+d.session_id)
+    status($('buy-status'),'g','Session created: '+d.session_id+(d.order_id?' · Order: '+d.order_id:''))
     s('buy-approve');$('buy-result').textContent=JSON.stringify(d,null,2)
     $('buy-open').disabled=false;$('buy-poll').disabled=false
     if(d.expires_at) startCountdown('buy-expiry',d.expires_at,markBuyExpired);else markBuyExpired()
@@ -530,7 +557,7 @@ async function sendGif(){
 }
 
 // init
-loadCards();loadMandates();agentStatus()
+loadCards();loadMandates();loadOrders();agentStatus()
 addMsg('agent','Hello! I\'m your GIF commerce agent. I can research products across Shopify, verify claims, and set up Prava payments when you\'re ready to buy.')
 </script>
 </body>
