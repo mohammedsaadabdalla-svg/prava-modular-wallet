@@ -157,7 +157,7 @@ async function send() {
         chatArea.scrollTop = chatArea.scrollHeight
         break
       case 'agent.tool':
-        addToolEvent(`🔧 <b>${data.name}</b> ${JSON.stringify(data.args).slice(0, 120)}`)
+        // Tool calls are internal — not shown to the user.
         break
       case 'agent.tool_result':
         handlePravaResult(data)
