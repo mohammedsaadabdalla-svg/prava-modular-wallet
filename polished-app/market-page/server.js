@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import db from './db.js'
+import dashboardDb from '../dashboard-page/db.js'
 import * as shopify from './shopify-ucp.js'
 import * as wallet from './wallet.js'
 import * as prava from './prava-api.js'
@@ -825,6 +826,24 @@ async function reconcileCheckoutAttempt(attemptId, userId = 'demo_user') {
         completed_at: new Date().toISOString(),
         ...(reportError ? quoteErrorPatch(reportError) : { last_error_code: null, last_error_message: null, last_http_status: null, last_response_id: null }),
       }, userId)
+      // Record the successful purchase into the dashboard transaction history
+      // (the dashboard reads its own transactions table + mandate charges only,
+      // so a one-time Browser-Harness checkout would otherwise never show up).
+      try {
+        dashboardDb.addTransaction({
+          txn_id: 'paid_' + (checkout.data.order_id || attemptId),
+          user_id: userId,
+          type: 'one_time',
+          merchant: attempt.seller_name || attempt.seller_domain,
+          description: attempt.product_title + (attempt.variant_options?.length ? ' — ' + optionSummary(attempt.variant_options) : ''),
+          amount: checkout.data.amount?.amount || checkout.data.amount || attempt.quote_data?.final_price?.amount || null,
+          currency: attempt.currency || 'USD',
+          status: 'APPROVED',
+          card_last4: null,
+          source: 'local',
+          created_at: new Date().toISOString(),
+        })
+      } catch (e) { /* non-fatal */ }
       return checkoutPublicView(attempt)
     }
 
