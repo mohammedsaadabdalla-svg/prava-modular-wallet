@@ -28,6 +28,28 @@ export async function listCards() {
   return { success: true, data: r.body.cards || [] }
 }
 
+export async function deleteCard(cardId, reason = 'OTHER') {
+  const r = await apiReq('POST', '/v1/deleteCard', { customer_id: cfg.customerId, card_id: cardId, reason })
+  if (r.status !== 200) return { success: false, error: r.body?.error?.message || 'Failed to delete card' }
+  return { success: true, data: r.body }
+}
+
+export async function createEnrollSession() {
+  const r = await apiReq('POST', '/v1/sessions', {
+    user_id: cfg.customerId,
+    user_email: cfg.customerEmail,
+    total_amount: '0.00',
+    currency: 'USD',
+    integration_type: 'embedding',
+    purchase_context: [{
+      merchant_details: { name: 'wallet', url: cfg.merchant.url, country_code_iso2: cfg.merchant.country },
+      product_details: [{ description: 'Card Enrollment', unit_price: '0.00', quantity: 1 }],
+    }],
+  })
+  if (r.status !== 201) return { success: false, error: r.body?.error?.message || 'Failed to create enrollment session' }
+  return { success: true, data: r.body }
+}
+
 // ── Mandates ──────────────────────────────────────────────
 export async function listMandates() {
   const r = await apiReq('GET', `/v1/mandates?customer_id=${cfg.customerId}&standing_only=true`)

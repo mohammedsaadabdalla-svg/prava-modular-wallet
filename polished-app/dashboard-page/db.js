@@ -42,6 +42,23 @@ CREATE TABLE IF NOT EXISTS cart_items (
   product_id    TEXT,
   created_at    TEXT
 );
+
+-- Price monitors: a product watched on Shopify UCP. Stores the variant snapshot +
+-- last observed live price; polls refresh it via get_product.
+CREATE TABLE IF NOT EXISTS price_monitors (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          TEXT,
+  variant_id       TEXT,
+  product_id       TEXT,
+  title            TEXT,
+  seller_domain    TEXT,
+  image_url        TEXT,
+  currency         TEXT DEFAULT 'USD',
+  initial_price    TEXT,
+  last_price       TEXT,
+  last_checked_at  TEXT,
+  created_at       TEXT
+);
 `)
 
 const INSERT_TXN = db.prepare(`
@@ -115,6 +132,43 @@ function clearCart(userId = 'demo_user_001') {
   return { cleared: Number(n.changes) }
 }
 
+// ── Price monitors ──
+const INSERT_MONITOR = db.prepare(`
+  INSERT INTO price_monitors (user_id, variant_id, product_id, title, seller_domain,
+    image_url, currency, initial_price, last_price, last_checked_at, created_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?)
+`)
+const LIST_MONITORS = db.prepare('SELECT * FROM price_monitors WHERE user_id = ? ORDER BY created_at DESC')
+const GET_MONITOR = db.prepare('SELECT * FROM price_monitors WHERE id = ? AND user_id = ?')
+const UPDATE_MONITOR_PRICE = db.prepare('UPDATE price_monitors SET last_price = ?, last_checked_at = ? WHERE id = ?')
+const DELETE_MONITOR = db.prepare('DELETE FROM price_monitors WHERE id = ? AND user_id = ?')
+
+function addMonitor(userId, m) {
+  const now = new Date().toISOString()
+  INSERT_MONITOR.run(userId, m.variant_id, m.product_id ?? null, m.title, m.seller_domain,
+    m.image_url ?? null, m.currency ?? 'USD', m.initial_price ?? m.last_price ?? null,
+    m.last_price ?? m.initial_price ?? null, now, now)
+  return GET_MONITOR.get(db.prepare('SELECT MAX(id) AS m FROM price_monitors WHERE user_id = ?').get(userId).m, userId)
+}
+
+function listMonitors(userId = 'demo_user_001') {
+  return LIST_MONITORS.all(userId)
+}
+
+function getMonitor(id, userId = 'demo_user_001') {
+  return GET_MONITOR.get(id, userId) || null
+}
+
+function updateMonitorPrice(id, price, userId = 'demo_user_001') {
+  UPDATE_MONITOR_PRICE.run(price, new Date().toISOString(), id)
+  return GET_MONITOR.get(id, userId)
+}
+
+function removeMonitor(id, userId = 'demo_user_001') {
+  DELETE_MONITOR.run(id, userId)
+  return { deleted: true, id }
+}
+
 console.log(`[db] ready → ${DB_PATH}`)
 
 export default {
@@ -125,4 +179,9 @@ export default {
   updateCartQuantity,
   removeCartItem,
   clearCart,
+  addMonitor,
+  listMonitors,
+  getMonitor,
+  updateMonitorPrice,
+  removeMonitor,
 }

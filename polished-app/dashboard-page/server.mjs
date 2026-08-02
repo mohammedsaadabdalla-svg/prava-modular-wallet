@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import cfg from './config.js'
 import db from './db.js'
 import * as prava from './prava-api.js'
+import * as ucp from './ucp.js'
+import * as wallet from './wallet.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HTML_PATH = path.resolve(__dirname, 'index.html')
@@ -169,6 +171,104 @@ async function handle(req, res) {
   }
   if (cartItemMatch && method === 'DELETE') {
     return ok(res, db.removeCartItem(Number(cartItemMatch[1]), cfg.customerId))
+  }
+
+  // ── Price monitors ──
+  if (pathname === '/api/monitors' && method === 'GET') {
+    return ok(res, db.listMonitors(cfg.customerId))
+  }
+  if (pathname === '/api/monitors' && method === 'POST') {
+    const b = await readBody(req)
+    if (!b.variant_id || !b.title || !b.seller_domain) return fail(res, 400, 'variant_id, title, and seller_domain required')
+    const m = db.addMonitor(cfg.customerId, {
+      variant_id: b.variant_id,
+      product_id: b.product_id || null,
+      title: b.title,
+      seller_domain: b.seller_domain,
+      image_url: b.image_url || null,
+      currency: b.currency || 'USD',
+      initial_price: b.initial_price ?? b.last_price ?? null,
+      last_price: b.last_price ?? b.initial_price ?? null,
+    })
+    return ok(res, m)
+  }
+  const monitorMatch = pathname.match(/^\/api\/monitors\/(\d+)(?:\/(refresh|checkout))?$/)
+  if (monitorMatch) {
+    const id = Number(monitorMatch[1])
+    const action = monitorMatch[2]
+    const monitor = db.getMonitor(id, cfg.customerId)
+    if (!monitor) return fail(res, 404, 'Monitor not found')
+
+    // ── Refresh: poll the live price from Shopify UCP ──
+    if (action === 'refresh' && method === 'POST') {
+      const r = await ucp.getProduct(monitor.product_id || monitor.variant_id, { shipsTo: 'US' })
+      if (!r.success) return fail(res, 502, r.error)
+      const variant = r.data.variants?.find(v => v.id === monitor.variant_id) || r.data.variants?.[0]
+      const live = variant?.price ?? r.data.price_range?.min ?? null
+      const updated = db.updateMonitorPrice(id, live, cfg.customerId)
+      return ok(res, { ...updated, live_price: live, available: variant?.available ?? null })
+    }
+
+    // ── Checkout: quote (Browser Harness opens merchant checkout) then return session
+    if (action === 'checkout' && method === 'POST') {
+      const addr = await wallet.listAddresses()
+      if (!addr.success) return fail(res, 502, addr.error)
+      if (!addr.data.some(a => a.isDefault)) return fail(res, 400, 'No default delivery address — add one in the Prava dashboard (or the CLI). Quote/checkout require it.')
+      const quote = await wallet.shopQuote(monitor.variant_id, monitor.seller_domain, { quantity: 1 })
+      if (!quote.success) return fail(res, 502, quote.error)
+      // Record the checkout attempt as a transaction
+      db.addTransaction({
+        txn_id: 'monitor_' + id + '_' + Date.now(),
+        user_id: cfg.customerId,
+        type: 'one_time',
+        merchant: monitor.seller_domain,
+        description: 'Auto-checkout: ' + monitor.title,
+        amount: quote.data.final_price?.amount,
+        currency: quote.data.final_price?.currency || 'USD',
+        status: 'PENDING',
+        card_last4: null,
+        source: 'local',
+        created_at: new Date().toISOString(),
+      })
+      return ok(res, {
+        monitor_id: id,
+        checkout_session_id: quote.data.checkout_session_id,
+        final_price: quote.data.final_price,
+        price_breakdown: quote.data.price_breakdown,
+        selected_shipping: quote.data.selected_shipping,
+        expires_at: quote.data.expires_at,
+        note: 'Browser Harness has the merchant checkout open. Mint a Prava session for the final total, then call shop_checkout with the credentials.',
+      })
+    }
+
+    // ── Delete monitor ──
+    if (!action && method === 'DELETE') return ok(res, db.removeMonitor(id, cfg.customerId))
+  }
+
+  // ── Complete an auto-checkout: pay the quoted checkout with a token ──
+  if (pathname === '/api/monitors/checkout/complete' && method === 'POST') {
+    const b = await readBody(req)
+    if (!b.checkout_session_id || !b.token || !b.cryptogram) return fail(res, 400, 'checkout_session_id, token, and cryptogram required')
+    const credentials = { token: b.token, cryptogram: b.cryptogram }
+    if (b.expiry_month) credentials.expiry_month = b.expiry_month
+    if (b.expiry_year) credentials.expiry_year = b.expiry_year
+    const r = await wallet.shopCheckout(b.checkout_session_id, credentials)
+    if (r.success) {
+      db.addTransaction({
+        txn_id: 'checkout_' + Date.now(),
+        user_id: cfg.customerId,
+        type: 'one_time',
+        merchant: b.merchant || 'Auto-checkout',
+        description: b.description || 'Completed auto-checkout',
+        amount: b.amount || r.data?.amount?.amount || null,
+        currency: b.currency || r.data?.amount?.currency || 'USD',
+        status: 'APPROVED',
+        card_last4: null,
+        source: 'local',
+        created_at: new Date().toISOString(),
+      })
+    }
+    return r.success ? ok(res, r.data) : fail(res, 502, r.error)
   }
 
   fail(res, 404, 'Not found')

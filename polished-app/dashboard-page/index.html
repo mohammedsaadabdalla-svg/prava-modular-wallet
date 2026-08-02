@@ -61,6 +61,7 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
 .act.danger:hover{border-color:#ff7a75;color:#ff7a75}
 .muted{color:#5a6270}
 .loading{color:#8b93a1;font-size:13px;padding:16px 20px}
+.mono{font-family:'SF Mono',monospace}
 @media(max-width:640px){.wrap{padding:20px 14px}.hdr-right{display:none}}
 </style>
 </head>
@@ -106,6 +107,20 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
     <div class="panel-h"><h2>Mandates</h2><span class="cnt" id="cnt-mandates">0</span></div>
     <div class="actions"><span class="muted" style="align-self:center;font-size:12px">one-time authorizations — recurrent ones are listed under Subscriptions</span></div>
     <div id="mandates-body"><div class="loading">Loading mandates…</div></div>
+  </div>
+
+  <div class="panel" id="pnl-monitors">
+    <div class="panel-h">
+      <h2>Price Monitors</h2>
+      <span class="cnt" id="cnt-monitors">0</span>
+    </div>
+    <div class="actions">
+      <button class="act" id="mon-add">+ Watch Product</button>
+      <button class="act" id="mon-refresh-all">↻ Poll All Prices</button>
+      <span id="mon-msg" class="muted" style="align-self:center;font-size:12px"></span>
+    </div>
+    <div id="monitors-body"><div class="loading">Loading monitors…</div></div>
+    <div id="mon-result" class="mono" style="margin:0 20px 16px;font-size:11px;color:#8b93a1;background:#10151d;border:1px solid #232b3a;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-all;display:none"></div>
   </div>
 
   <div class="panel" id="pnl-cart">
@@ -282,6 +297,91 @@ async function loadTxns() {
   } catch (e) { $('txns-body').innerHTML = `<div class="empty">Failed to load transactions: ${escapeHtml(e.message)}</div>` }
 }
 
+// ── Price Monitors ──
+async function loadMonitors() {
+  try {
+    const res = await fetch('/api/monitors'); const monitors = await res.json()
+    const body = $('monitors-body'); const cnt = $('cnt-monitors')
+    cnt.textContent = monitors.length
+    if (!monitors.length) { body.innerHTML = '<div class="empty">No price monitors. Watch a Shopify UCP product and poll its live price, then auto-checkout with the Prava Browser Harness.</div>'; return }
+    body.innerHTML = monitors.map(m => {
+      const init = Number(m.initial_price) || 0, last = Number(m.last_price) || 0
+      const delta = last - init
+      const deltaCls = delta < 0 ? 'pos' : (delta > 0 ? 'neg' : '')
+      const deltaTxt = delta !== 0 ? `${delta > 0 ? '+' : ''}${fmtMoney(delta.toFixed(2), m.currency)}` : 'no change'
+      return `
+      <div class="row">
+        <div class="ic blue" style="font-size:14px">📈</div>
+        <div class="ri">
+          <div class="t">${escapeHtml(m.title)}</div>
+          <div class="d">${escapeHtml(m.seller_domain || '')} · ${escapeHtml(m.variant_id)} · last checked ${fmtDate(m.last_checked_at)}</div>
+        </div>
+        <div class="amt">
+          <div class="a">${fmtMoney(m.last_price, m.currency)}</div>
+          <div class="s" style="color:${deltaCls === 'pos' ? '#4fd187' : (deltaCls === 'neg' ? '#ff7a75' : '#8b93a1')}">${escapeHtml(deltaTxt)}</div>
+        </div>
+      </div>
+      <div class="actions" style="padding:0 20px 12px;margin-top:-4px">
+        <button class="act mon-refresh" data-id="${m.id}">↻ Poll Live Price</button>
+        <button class="act mon-checkout" data-id="${m.id}">⚡ Auto-Checkout</button>
+        <button class="act danger mon-del" data-id="${m.id}">Remove</button>
+        <span class="muted" style="align-self:center;font-size:11px">auto-checkout opens the merchant via Browser Harness, quotes the live total, and returns a checkout session</span>
+      </div>`
+    }).join('')
+    body.querySelectorAll('.mon-refresh').forEach(b => b.addEventListener('click', async () => {
+      $('mon-msg').textContent = 'Polling live price…'
+      const r = await fetch('/api/monitors/' + b.dataset.id + '/refresh', { method: 'POST' })
+      const d = await r.json()
+      $('mon-msg').textContent = d.error ? ('Error: ' + d.error) : ('Live price: ' + fmtMoney(d.live_price, d.currency))
+      loadMonitors()
+    }))
+    body.querySelectorAll('.mon-del').forEach(b => b.addEventListener('click', async () => {
+      await fetch('/api/monitors/' + b.dataset.id, { method: 'DELETE' })
+      loadMonitors()
+    }))
+    body.querySelectorAll('.mon-checkout').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Run the Prava Browser Harness auto-checkout for this product? It quotes the live total at the merchant.')) return
+      $('mon-msg').textContent = 'Opening merchant checkout (Browser Harness)…'
+      try {
+        const r = await fetch('/api/monitors/' + b.dataset.id + '/checkout', { method: 'POST' })
+        const d = await r.json()
+        if (d.error) { $('mon-msg').textContent = 'Error: ' + d.error; return }
+        $('mon-msg').textContent = 'Quote: ' + fmtMoney(d.final_price.amount, d.final_price.currency) + ' · ' + d.note
+        $('mon-result').textContent = JSON.stringify(d, null, 2)
+      } catch (e) { $('mon-msg').textContent = 'Error: ' + e.message }
+    }))
+  } catch (e) { $('monitors-body').innerHTML = `<div class="empty">Failed to load monitors: ${escapeHtml(e.message)}</div>` }
+}
+
+// Add a monitor form (hidden inline form)
+$('mon-add').addEventListener('click', () => {
+  const title = prompt('Product title (from Shopify UCP):')
+  if (!title) return
+  const variantId = prompt('Variant ID (gid://shopify/ProductVariant/…):')
+  if (!variantId) return
+  const seller = prompt('Seller domain (e.g. us.sennheiser-hearing.com):')
+  if (!seller) return
+  const price = prompt('Current price (USD, optional):') || null
+  const productId = prompt('Product ID (gid://shopify/p/…, optional):') || null
+  const body = { variant_id: variantId, title, seller_domain: seller, initial_price: price, product_id: productId }
+  ;(async () => {
+    try {
+      const r = await fetch('/api/monitors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const d = await r.json()
+      if (d.error) { $('mon-msg').textContent = 'Error: ' + d.error; return }
+      $('mon-msg').textContent = 'Watching: ' + d.title
+      loadMonitors()
+    } catch (e) { $('mon-msg').textContent = 'Error: ' + e.message }
+  })()
+})
+$('mon-refresh-all').addEventListener('click', async () => {
+  $('mon-msg').textContent = 'Polling all…'
+  const res = await fetch('/api/monitors'); const ms = await res.json()
+  for (const m of ms) { try { await fetch('/api/monitors/' + m.id + '/refresh', { method: 'POST' }) } catch {} }
+  $('mon-msg').textContent = 'All prices refreshed.'
+  loadMonitors()
+})
+
 // ── Cart ──
 async function loadCart() {
   try {
@@ -342,12 +442,11 @@ function tick() {
 }
 
 function refresh() {
-  loadCards(); loadMandates(); loadSubs(); loadTxns(); loadCart()
+  loadCards(); loadMandates(); loadSubs(); loadTxns(); loadCart(); loadMonitors()
 }
 
 $('refresh').addEventListener('click', refresh)
 setInterval(tick, 1000); tick()
-refresh()
-</script>
+refresh()</script>
 </body>
 </html>

@@ -9,5 +9,7 @@ export default {
     url: 'https://testmart.example.com',
     country: 'US',
   },
+  walletApiUrl: process.env.PRAVA_WALLET_API_URL || 'https://pay-api.prava.space',
+  agentStatePath: process.env.PRAVA_STATE_DIR || (process.env.HOME || '/root') + '/.prava/agent.json',
   port: Number(process.env.DASHBOARD_PORT || 3500),
 }
