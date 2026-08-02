@@ -43,6 +43,17 @@ h1{font-size:22px;font-weight:600}
 .mt{margin-top:8px}
 .mb{margin-bottom:8px}
 a{color:#0071e3}
+.f-row{margin-bottom:8px}
+.f-label{display:block;font-size:12px;font-weight:600;color:#1d1d1f;margin-bottom:4px}
+.f-label em{font-weight:400;color:#6e6e73;font-style:normal}
+.f-label .req{display:inline-block;background:#ff3b30;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;vertical-align:1px}
+.f-label .opt{display:inline-block;background:#e8e8ed;color:#6e6e73;font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;vertical-align:1px}
+.disclaimer{font-size:12px;color:#6e6e73;padding:10px 12px;background:#fff8e1;border:1px solid #f0dfa8;border-radius:8px;margin:10px 0;line-height:1.6}
+.disclaimer b{color:#8a6d1a}
+.disclaimer code{background:#f5f0d8;padding:1px 5px;border-radius:4px;font-size:11px}
+.f-hr{display:flex;align-items:center;gap:8px;margin:14px 0 8px;color:#8e8e93;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.4px}
+.f-hr::before,.f-hr::after{content:'';flex:1;height:1px;background:#e8e8ed}
+.f-hr span{white-space:nowrap}
 #chat-area{height:340px;overflow-y:auto;background:#fafafa;border:1px solid #e8e8ed;border-radius:10px;padding:12px;font-size:13px;line-height:1.5}
 .msg{padding:8px 10px;border-radius:8px;margin-bottom:8px;white-space:pre-wrap}
 .msg.user{background:#e3f2fd}
@@ -84,9 +95,98 @@ a{color:#0071e3}
 <div class="tc" id="tc-mandates">
   <div class="box">
     <h3>Generate Mandate</h3>
-    <div class="inline mb">
-      <input class="inp" id="mandate-card" placeholder="card_id (optional)">
-      <button class="btn btn-s" id="mandate-new">+ New Mandate</button>
+    <div class="flex mb">
+      <button class="btn btn-o btn-sm" id="mandate-default">⚡ Fill Defaults</button>
+      <span style="font-size:11px;color:#6e6e73">Populate with the standard test mandate</span>
+    </div>
+    <div class="f-row">
+      <label class="f-label">Amount <span class="req">*</span> <em>decimal string e.g. 10.00</em></label>
+      <input class="inp" id="m-amount" value="10.00" placeholder="10.00">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Currency <span class="req">*</span> <em>ISO 4217, 3 letters</em></label>
+      <input class="inp" id="m-currency" value="USD" placeholder="USD">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Recurring Frequency <span class="req">*</span> <em>one_time | weekly | monthly | yearly</em></label>
+      <select class="inp" id="m-frequency">
+        <option value="monthly" selected>monthly</option>
+        <option value="one_time">one_time</option>
+        <option value="weekly">weekly</option>
+        <option value="yearly">yearly</option>
+      </select>
+    </div>
+    <div class="f-row">
+      <label class="f-label">Merchant Scope <span class="req">*</span> <em>listed = locked to this merchant · any = any merchant (recurring forces listed)</em></label>
+      <select class="inp" id="m-scope">
+        <option value="listed" selected>listed</option>
+        <option value="any">any</option>
+      </select>
+    </div>
+    <div class="f-row">
+      <label class="f-label">Max Charges <span class="opt">optional</span> <em>positive integer, default 1 · per-charge cap network-enforced</em></label>
+      <input class="inp" id="m-max" type="number" min="1" value="10" placeholder="10">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Valid Until <span class="opt">optional</span> <em>ISO 8601 datetime · one_time clamps to 7 days regardless</em></label>
+      <input class="inp" id="m-valid" type="datetime-local" placeholder="2028-07-28T00:00">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Card ID <span class="opt">optional</span> <em>reuse an enrolled card, else new card entry</em></label>
+      <input class="inp" id="m-card" placeholder="card_xxx">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Vault Ref ID <span class="opt">optional</span> <em>UUID of a vaulted card (card_id wins if both)</em></label>
+      <input class="inp" id="m-vault" placeholder="uuid">
+    </div>
+    <div class="f-hr"><span>High-level context (optional)</span></div>
+    <div class="f-row">
+      <label class="f-label">User Phone <span class="opt">optional</span></label>
+      <input class="inp" id="m-phone" placeholder="+12025550123">
+    </div>
+    <div class="f-row">
+      <label class="f-label">User Country <span class="opt">optional</span> <em>ISO 3166-1 alpha-2</em></label>
+      <input class="inp" id="m-ucountry" placeholder="US" maxlength="2">
+    </div>
+    <div class="f-row">
+      <label class="f-label">External Order Ref <span class="opt">optional</span> <em>max 255 chars</em></label>
+      <input class="inp" id="m-orderref" placeholder="ord_myref_123">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Description <span class="opt">optional</span></label>
+      <input class="inp" id="m-desc" placeholder="Monthly Test Mart subscription">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Callback URL <span class="opt">optional</span> <em>https, max 2048</em></label>
+      <input class="inp" id="m-callback" placeholder="https://example.com/callback">
+    </div>
+    <div class="f-hr"><span>Specific context (optional)</span></div>
+    <div class="f-row">
+      <label class="f-label">Effective Until Minutes <span class="opt">optional</span> <em>positive integer, default 15</em></label>
+      <input class="inp" id="m-eff" type="number" min="1" placeholder="15">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Product ID <span class="opt">optional</span> <em>max 50 chars</em></label>
+      <input class="inp" id="m-prodid" placeholder="sku_123">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Product Quantity <span class="opt">optional</span> <em>positive integer, default 1</em></label>
+      <input class="inp" id="m-qty" type="number" min="1" value="1">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Merchant Category Code <span class="opt">optional</span> <em>MCC, max 10</em></label>
+      <input class="inp" id="m-mcc" placeholder="5734" maxlength="10">
+    </div>
+    <div class="f-row">
+      <label class="f-label">Merchant Category <span class="opt">optional</span> <em>max 100</em></label>
+      <input class="inp" id="m-mcat" placeholder="Software Services">
+    </div>
+    <div class="disclaimer">
+      ⚠️ <b>Disclaimer:</b> <code>one_time</code> mandates are <b>clamped to 7 days</b> regardless of
+      <code>valid_until</code>. Recurring horizons: monthly = 2 years · weekly = 1 year · yearly = 5 years.
+    </div>
+    <div class="flex mt">
+      <button class="btn btn-s" id="mandate-new">+ Create Mandate</button>
     </div>
     <div id="mandate-status" class="st b"></div>
   </div>
@@ -234,14 +334,44 @@ async function loadMandates(){try{
 }catch(e){$('mandate-list').innerHTML='<p style=color:#c62828>Error: '+e.message+'</p>'}}
 
 $('mandate-refresh').addEventListener('click',loadMandates)
+$('mandate-default').addEventListener('click',()=>{
+  $('m-amount').value='10.00';$('m-currency').value='USD'
+  $('m-frequency').value='monthly';$('m-scope').value='listed'
+  $('m-max').value='10';$('m-valid').value='';$('m-card').value=''
+  $('m-vault').value='';$('m-phone').value='';$('m-ucountry').value=''
+  $('m-orderref').value='';$('m-desc').value='';$('m-callback').value=''
+  $('m-eff').value='';$('m-prodid').value='';$('m-qty').value='1'
+  $('m-mcc').value='';$('m-mcat').value=''
+  status($('mandate-status'),'b','Defaults loaded. Edit any field, then Create.')
+})
 $('mandate-new').addEventListener('click',async()=>{
   status($('mandate-status'),'b','Creating mandate setup session...')
+  const body={
+    amount:$('m-amount').value||null,
+    currency:$('m-currency').value||'USD',
+    recurring_frequency:$('m-frequency').value,
+    merchant_scope:$('m-scope').value,
+    max_charges:$('m-max').value?Number($('m-max').value):null,
+    valid_until:$('m-valid').value||null,
+    card_id:$('m-card').value||null,
+    vault_ref_id:$('m-vault').value||null,
+    user_phone:$('m-phone').value||null,
+    user_country_code_iso2:$('m-ucountry').value||null,
+    external_order_ref:$('m-orderref').value||null,
+    description:$('m-desc').value||null,
+    callback_url:$('m-callback').value||null,
+    effective_until_minutes:$('m-eff').value?Number($('m-eff').value):null,
+    product:$('m-prodid').value?[{description:$('m-desc').value||'Order',unit_price:$('m-amount').value||'10.00',quantity:Number($('m-qty').value)||1,product_id:$('m-prodid').value}]:null,
+    quantity:$('m-qty').value?Number($('m-qty').value):null,
+    merchant_category_code:$('m-mcc').value||null,
+    merchant_category:$('m-mcat').value||null,
+  }
   try{
-    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card_id:$('mandate-card').value||null})})
+    const r=await fetch(A+'/api/mandate/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     const d=await r.json()
     if(!d.session_id) throw new Error(d.error||'Failed')
     window.open(makeUrl(d),'pravaSetup','width=500,height=750,scrollbars=yes,resizable=yes')
-    status($('mandate-status'),'g','Popup opened. Approve with passkey. OTP: 456789 if asked.')
+    status($('mandate-status'),'g','Session created: '+d.session_id+' — approve with passkey. OTP: 456789 if asked.')
     setTimeout(loadMandates,12000)
   }catch(e){status($('mandate-status'),'r','Error: '+e.message)}
 })

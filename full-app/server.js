@@ -149,10 +149,42 @@ const TOOLS = [
         product_title: { type: 'string' }, amount: { type: 'string', description: 'Total as decimal string, e.g. "49.99"' },
         currency: { type: 'string', default: 'USD' }, card_id: { type: 'string', description: 'Enrolled card id (optional, else user picks in approval surface)' },
         mandate_id: { type: 'string', description: 'Use a mandate charge instead of a fresh payment session (optional)' },
+        reference: { type: 'string', description: 'Idempotency key for a mandate charge — same mandate_id + reference returns the original charge. Use a stable order/invoice id.' },
       },
       required: ['product_title', 'amount'],
     },
   }},
+  {
+    type: 'function',
+    function: {
+      name: 'get_payment_result',
+      description: "Poll a payment session to check if the user approved. Once status is 'awaiting_result' or 'completed', credentials (token + dynamic_cvv) are available. Pass the session_id from start_purchase_approval.",
+      parameters: {
+        type: 'object',
+        properties: {
+          session_id: { type: 'string', description: 'The session_id returned by start_purchase_approval' },
+        },
+        required: ['session_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'report_session_status',
+      description: "Report the outcome of a one-time payment session (settlement). Always call AFTER attempting the merchant checkout. Report DECLINED if the token was used but checkout failed. Requires the txn_ref_id from get_payment_result.",
+      parameters: {
+        type: 'object',
+        properties: {
+          session_id: { type: 'string', description: 'The payment session_id' },
+          txn_ref_id: { type: 'string', description: 'The txn_ref_id from get_payment_result line item' },
+          txn_status: { type: 'string', enum: ['APPROVED', 'DECLINED'], default: 'APPROVED' },
+          amount_paid: { type: 'string', description: 'Actual amount paid, if different from quoted' },
+        },
+        required: ['session_id', 'txn_ref_id'],
+      },
+    },
+  },
 ]
 
 // ─────────────────────────────────────────────────────────────
@@ -229,7 +261,8 @@ async function handleSearchWeb(args) {
 
 async function handleStartPurchase(args) {
   if (args.mandate_id) {
-    const r = await prava.chargeMandate(args.mandate_id, args.amount)
+    const ref = args.reference || 'gif_' + Date.now()
+    const r = await prava.chargeMandate(args.mandate_id, args.amount, ref)
     if (!r.success) return JSON.stringify({ error: r.error })
     return JSON.stringify({
       mode: 'mandate_charge',
@@ -237,6 +270,8 @@ async function handleStartPurchase(args) {
       transactionId: r.data.transactionId,
       status: r.data.status,
       credentials: r.data.credentials || null,
+      reference: ref,
+      deduplicated: !!r.data.deduplicated,
       note: 'Report settlement via /api/mandate/:id/charges/:txn/report after checkout.',
     })
   }
@@ -286,6 +321,33 @@ async function callTool(name, args) {
     case 'save_session_note': return JSON.stringify(db.addNote({ note_id: 'note_' + randomUUID().slice(0, 8), session_id: args.session_id, note_type: args.note_type, content: args.content, created_at: new Date().toISOString() }))
     case 'get_session_notes': return JSON.stringify(db.listNotes(args.session_id))
     case 'start_purchase_approval': return await handleStartPurchase(args)
+    case 'get_payment_result': {
+      if (!args.session_id) return JSON.stringify({ error: 'session_id required' })
+      const r = await prava.getPaymentResult(args.session_id)
+      if (!r.success) return JSON.stringify({ error: r.error })
+      // surface credentials + txn_ref_id for reporting
+      const txn = r.data.transactions?.[0]?.line_items?.[0]
+      return JSON.stringify({
+        session_id: args.session_id,
+        status: r.data.status,
+        token: txn?.token || null,
+        dynamic_cvv: txn?.dynamic_cvv || null,
+        expiry_month: txn?.expiry_month || null,
+        expiry_year: txn?.expiry_year || null,
+        txn_ref_id: txn?.txn_ref_id || null,
+        error: txn?.error || null,
+      })
+    }
+    case 'report_session_status': {
+      if (!args.session_id || !args.txn_ref_id) return JSON.stringify({ error: 'session_id and txn_ref_id required' })
+      const r = await prava.reportSessionStatus(args.session_id, {
+        txnRefId: args.txn_ref_id,
+        txnStatus: args.txn_status || 'APPROVED',
+        amountPaid: args.amount_paid || null,
+      })
+      if (!r.success) return JSON.stringify({ error: r.error })
+      return JSON.stringify(r.data)
+    }
     default: return JSON.stringify({ error: 'Unknown tool: ' + name })
   }
 }
@@ -504,11 +566,17 @@ async function handle(req, res) {
     const r = await prava.listCards(); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   if (pathname === '/api/cards/enroll' && method === 'POST') {
-    const r = await prava.createSession({ intent: 'checkout', integrationType: 'embedding', totalAmount: '0.00', product: [{ description: 'Card Enrollment', unit_price: '0.00', quantity: 1 }] })
+    const r = await prava.createSession({
+      intent: 'checkout',
+      integrationType: 'embedding',
+      totalAmount: '0.00',
+      merchant: { name: 'wallet', url: cfg.merchant.url, country_code_iso2: cfg.merchant.country },
+      product: [{ description: 'Card Enrollment', unit_price: '0.00', quantity: 1 }],
+    })
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   if (pathname === '/api/cards/delete' && method === 'POST') {
-    const b = await readBody(req); const r = await prava.deleteCard(b.card_id); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+    const b = await readBody(req); const r = await prava.deleteCard(b.card_id, b.reason || 'OTHER'); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
 
   // ── Wallet: mandates ──
@@ -517,7 +585,36 @@ async function handle(req, res) {
   }
   if (pathname === '/api/mandate/create' && method === 'POST') {
     const b = await readBody(req)
-    const r = await prava.createSession({ intent: 'mandate_setup', integrationType: 'full_checkout', totalAmount: cfg.mandateAmount, cardId: b.card_id || null })
+    const mandate = {
+      intent: 'mandate_setup',
+      recurring_frequency: b.recurring_frequency || 'monthly',
+      merchant_scope: b.merchant_scope || 'listed',
+      max_charges: b.max_charges ?? cfg.mandateMaxCharges,
+    }
+    if (b.valid_until) mandate.valid_until = b.valid_until
+    const r = await prava.createSession({
+      intent: 'mandate_setup',
+      integrationType: 'full_checkout',
+      totalAmount: b.amount || cfg.mandateAmount,
+      currency: b.currency || 'USD',
+      cardId: b.card_id || null,
+      vaultRefId: b.vault_ref_id || null,
+      userPhone: b.user_phone || null,
+      userCountry: b.user_country_code_iso2 || null,
+      externalOrderRef: b.external_order_ref || null,
+      description: b.description || null,
+      callbackUrl: b.callback_url || null,
+      mandate,
+      merchant: {
+        name: cfg.merchant.name,
+        url: cfg.merchant.url,
+        country_code_iso2: cfg.merchant.country,
+        ...(b.merchant_category_code ? { category_code: b.merchant_category_code } : {}),
+        ...(b.merchant_category ? { category: b.merchant_category } : {}),
+      },
+      product: b.product || [{ description: b.description || 'Order', unit_price: b.amount || cfg.mandateAmount, quantity: b.quantity || 1, ...(b.product_id ? { product_id: b.product_id } : {}) }],
+      effectiveUntilMinutes: b.effective_until_minutes || null,
+    })
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const mandateMatch = pathname.match(/^\/api\/mandate\/([^/]+)$/)
@@ -526,11 +623,19 @@ async function handle(req, res) {
   }
   const chargeMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/charge$/)
   if (chargeMatch && method === 'POST') {
-    const b = await readBody(req); const r = await prava.chargeMandate(chargeMatch[1], b.amount); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+    const b = await readBody(req)
+    const r = await prava.chargeMandate(chargeMatch[1], b.amount, b.reference)
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const reportMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/charges\/([^/]+)\/report$/)
   if (reportMatch && method === 'POST') {
-    const b = await readBody(req); const r = await prava.reportCharge(reportMatch[1], reportMatch[2], b.status, b.amount); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+    const b = await readBody(req)
+    const r = await prava.reportCharge(reportMatch[1], reportMatch[2], b.status, b.amount, {
+      txnType: b.txn_type || 'PURCHASE',
+      authorizationCode: b.authorization_code || 'SANDBOX_OK',
+      responseCode: b.response_code || '00',
+    })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const lifecycleMatch = pathname.match(/^\/api\/mandate\/([^/]+)\/(pause|resume|cancel)$/)
   if (lifecycleMatch && method === 'POST') {
@@ -540,7 +645,20 @@ async function handle(req, res) {
   // ── Buy / approve a purchase ──
   if (pathname === '/api/buy/session' && method === 'POST') {
     const b = await readBody(req)
-    const r = await prava.createSession({ intent: 'checkout', integrationType: 'full_checkout', totalAmount: b.amount, currency: b.currency || 'USD', cardId: b.card_id || null, product: [{ description: b.product_title || 'Purchase', unit_price: b.amount, quantity: 1 }] })
+    const r = await prava.createSession({
+      intent: 'checkout',
+      integrationType: 'full_checkout',
+      totalAmount: b.amount,
+      currency: b.currency || 'USD',
+      cardId: b.card_id || null,
+      userPhone: b.user_phone || null,
+      userCountry: b.user_country_code_iso2 || null,
+      externalOrderRef: b.external_order_ref || null,
+      description: b.description || null,
+      callbackUrl: b.callback_url || null,
+      product: [{ description: b.product_title || 'Purchase', unit_price: b.amount, quantity: b.quantity || 1, ...(b.product_id ? { product_id: b.product_id } : {}) }],
+      effectiveUntilMinutes: b.effective_until_minutes || null,
+    })
     return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
   const sessionResultMatch = pathname.match(/^\/api\/session\/([^/]+)\/result$/)
@@ -550,6 +668,20 @@ async function handle(req, res) {
   const revokeMatch = pathname.match(/^\/api\/session\/([^/]+)\/revoke$/)
   if (revokeMatch && method === 'POST') {
     const r = await prava.revokeSession(revokeMatch[1]); return r.success ? ok(res, r.data) : fail(res, 500, r.error)
+  }
+  const sessionReportMatch = pathname.match(/^\/api\/session\/([^/]+)\/report$/)
+  if (sessionReportMatch && method === 'POST') {
+    const b = await readBody(req)
+    const r = await prava.reportSessionStatus(sessionReportMatch[1], {
+      txnRefId: b.txn_ref_id,
+      txnStatus: b.txn_status || 'APPROVED',
+      txnType: b.txn_type || 'PURCHASE',
+      authorizationCode: b.authorization_code || 'SANDBOX_OK',
+      responseCode: b.response_code || '00',
+      amountPaid: b.amount_paid || null,
+      productStatuses: b.product_statuses || null,
+    })
+    return r.success ? ok(res, r.data) : fail(res, 500, r.error)
   }
 
   // ── Agent registration (Prava CLI) ──
