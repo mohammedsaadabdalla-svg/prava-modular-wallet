@@ -2,120 +2,778 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Commerce Agent — Reasoning & Personalizing</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Agent — Modular</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, system-ui, sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
-  header { padding: 14px 24px; background: #16213e; border-bottom: 1px solid #2a2a4a; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-  header h1 { font-size: 17px; font-weight: 600; }
-  header .badge { font-size: 11px; padding: 3px 8px; border-radius: 4px; background: #0f3460; color: #7ec8e3; }
-  #status-dot { width: 8px; height: 8px; border-radius: 50%; background: #34c759; display: inline-block; }
-  #chat-area { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
-  .msg { max-width: 85%; padding: 12px 16px; border-radius: 12px; line-height: 1.5; font-size: 14px; white-space: pre-wrap; word-wrap: break-word; }
-  .msg.user { align-self: flex-end; background: #0f3460; border-bottom-right-radius: 4px; }
-  .msg.assistant { align-self: flex-start; background: #16213e; border-bottom-left-radius: 4px; }
-  .msg.assistant.streaming { border-left: 3px solid #7ec8e3; }
-  .msg.error { align-self: center; background: #3d0000; color: #ff6b6b; font-size: 13px; text-align: center; }
-  .tool-event { font-size: 11px; color: #8b949e; text-align: center; font-family: 'SF Mono', monospace; padding: 2px 0; }
-  .tool-event b { color: #7ec8e3; }
-  table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 13px; }
-  th, td { border: 1px solid #2a2a4a; padding: 6px 10px; text-align: left; }
-  th { background: #0f3460; }
-  #input-bar { display: flex; gap: 10px; padding: 16px 24px; background: #16213e; border-top: 1px solid #2a2a4a; flex-shrink: 0; }
-  #input { flex: 1; padding: 12px 16px; border-radius: 10px; border: 1px solid #2a2a4a; background: #0d1117; color: #e0e0e0; font-size: 14px; outline: none; }
-  #input:focus { border-color: #7ec8e3; }
-  #send { padding: 12px 20px; border-radius: 10px; border: none; background: #0f3460; color: #7ec8e3; font-weight: 600; cursor: pointer; }
-  #send:hover { background: #164080; }
-  #send:disabled { opacity: 0.5; cursor: not-allowed; }
-  .clear-btn { background: none; border: 1px solid #2a2a4a; color: #8b949e; border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
-  .checkout-card { align-self: flex-start; max-width: 560px; width: 100%; background: #10243f; border: 1px solid #2d6596; border-radius: 12px; padding: 16px; line-height: 1.45; }
-  .checkout-card h3 { font-size: 14px; color: #d7efff; margin-bottom: 8px; }
-  .checkout-card .checkout-detail { color: #c4d7e8; font-size: 13px; margin-top: 3px; }
-  .checkout-card .checkout-total { font-size: 18px; font-weight: 700; color: #fff; margin: 12px 0; }
-  .checkout-card .checkout-note { font-size: 12px; color: #8bbedf; margin: 8px 0; }
-  .checkout-card .checkout-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .checkout-card button, .checkout-card a { border-radius: 8px; border: 1px solid #4f99cc; background: #0f5f99; color: #eef9ff; padding: 9px 12px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
-  .checkout-card button:disabled { opacity: .55; cursor: wait; }
-  .checkout-card .checkout-warning { color: #ffc46b; font-size: 12px; margin-top: 8px; }
-  #bottom-nav { display: flex; border-top: 1px solid #2a2a4a; background: #16213e; flex-shrink: 0; }
-  #bottom-nav a { flex: 1; text-align: center; padding: 12px; font-size: 13px; font-weight: 600; text-decoration: none; color: #8b949e; }
-  #bottom-nav a.active { color: #7ec8e3; background: #0f3460; }
-  #bottom-nav a:hover { color: #7ec8e3; }
+@font-face{font-family:'Bricolage Grotesque';font-style:normal;font-weight:800;font-display:swap;src:url('/assets/fonts/bricolage-grotesque-800-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:400;font-display:swap;src:url('/assets/fonts/archivo-400-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:500;font-display:swap;src:url('/assets/fonts/archivo-500-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:600;font-display:swap;src:url('/assets/fonts/archivo-600-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:700;font-display:swap;src:url('/assets/fonts/archivo-700-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+/* ── Theme ─────────────────────────────────────────────────────────
+   Light is the default. Dark follows the OS unless the user picks a
+   side, and an explicit [data-theme] always wins in both directions. */
+:root{
+  --bg:#FBFBFC; --surface:#FFFFFF; --surface-2:#F3F4F7; --surface-3:#EAECF1;
+  --line:#E2E5EA; --line-strong:#CBD0D9;
+  --text:#16181D; --text-2:#565C68; --text-3:#6B7280;
+  --accent:#2743D9; --accent-hover:#1E35B0; --accent-fg:#FFFFFF; --accent-soft:rgba(39,67,217,.09);
+  --ok:#0B7A57; --ok-soft:rgba(11,122,87,.11);
+  --warn:#96540F; --warn-soft:rgba(150,84,15,.12);
+  --danger:#B8321F; --danger-soft:rgba(184,50,31,.10);
+  --shadow-1:0 1px 2px rgba(16,18,23,.06);
+  --shadow-2:0 8px 24px -10px rgba(16,18,23,.22);
+  --r-1:8px; --r-2:12px; --r-3:16px;
+  --f-display:'Bricolage Grotesque',ui-sans-serif,system-ui,'Segoe UI',sans-serif;
+  --f-text:'Archivo',ui-sans-serif,system-ui,'Segoe UI',Roboto,sans-serif;
+  --f-num:'Archivo',ui-monospace,'Cascadia Mono',Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1); --dur:180ms;
+  --bar:56px;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F1013; --surface:#16181C; --surface-2:#1E2127; --surface-3:#262A32;
+    --line:#2A2E36; --line-strong:#3A404A;
+    --text:#ECEEF2; --text-2:#A2A9B6; --text-3:#7C8494;
+    --accent:#7B8FFF; --accent-hover:#96A6FF; --accent-fg:#0F1013; --accent-soft:rgba(123,143,255,.15);
+    --ok:#3FBF92; --ok-soft:rgba(63,191,146,.14);
+    --warn:#DFA45C; --warn-soft:rgba(223,164,92,.14);
+    --danger:#FF7B68; --danger-soft:rgba(255,123,104,.13);
+    --shadow-1:0 1px 2px rgba(0,0,0,.4);
+    --shadow-2:0 10px 30px -12px rgba(0,0,0,.6);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F1013; --surface:#16181C; --surface-2:#1E2127; --surface-3:#262A32;
+  --line:#2A2E36; --line-strong:#3A404A;
+  --text:#ECEEF2; --text-2:#A2A9B6; --text-3:#7C8494;
+  --accent:#7B8FFF; --accent-hover:#96A6FF; --accent-fg:#0F1013; --accent-soft:rgba(123,143,255,.15);
+  --ok:#3FBF92; --ok-soft:rgba(63,191,146,.14);
+  --warn:#DFA45C; --warn-soft:rgba(223,164,92,.14);
+  --danger:#FF7B68; --danger-soft:rgba(255,123,104,.13);
+  --shadow-1:0 1px 2px rgba(0,0,0,.4);
+  --shadow-2:0 10px 30px -12px rgba(0,0,0,.6);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--bg);color:var(--text);
+  font-family:var(--f-text);font-size:15.5px;line-height:1.55;
+  -webkit-font-smoothing:antialiased;font-synthesis-weight:none;
+  height:100dvh;display:flex;flex-direction:column;overflow:hidden;
+}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.col{width:100%;max-width:820px;margin:0 auto;padding:0 20px}
+
+/* ── App bar ───────────────────────────────────────────────────── */
+.appbar{
+  flex:none;height:var(--bar);background:var(--surface);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:14px;padding:0 16px;position:relative;z-index:30;
+}
+.mark{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--text);
+  font-family:var(--f-display);font-weight:800;font-size:17px;letter-spacing:-.03em;flex:none}
+.mark svg{display:block}
+.navtabs{display:flex;gap:2px;margin-left:6px}
+.navtabs a{
+  display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:var(--text-2);
+  font-weight:500;font-size:14px;padding:7px 12px;border-radius:var(--r-1);
+  transition:background-color var(--dur) var(--ease),color var(--dur) var(--ease);
+}
+.navtabs a:hover{background:var(--surface-2);color:var(--text)}
+.navtabs a[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.navtabs svg{flex:none}
+.spacer{flex:1}
+
+.iconbtn{
+  width:34px;height:34px;flex:none;display:grid;place-items:center;background:transparent;
+  border:1px solid transparent;border-radius:var(--r-1);color:var(--text-2);cursor:pointer;
+  transition:background-color var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease);
+}
+.iconbtn:hover{background:var(--surface-2);color:var(--text);border-color:var(--line)}
+/* Which theme glyph shows is decided by the same cascade as the tokens, in CSS.
+   `hidden` is an HTMLElement property and does not reflect onto SVG elements. */
+.ico-moon{display:none}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .ico-sun{display:none}
+  :root:not([data-theme="light"]) .ico-moon{display:block}
+}
+:root[data-theme="dark"] .ico-sun{display:none}
+:root[data-theme="dark"] .ico-moon{display:block}
+:root[data-theme="light"] .ico-sun{display:block}
+:root[data-theme="light"] .ico-moon{display:none}
+.btn{
+  display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--text);border-radius:var(--r-1);
+  padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;
+  transition:background-color var(--dur) var(--ease),border-color var(--dur) var(--ease),color var(--dur) var(--ease);
+}
+.btn:hover{background:var(--surface-2);border-color:var(--text-3)}
+.btn--primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn--primary:hover{background:var(--accent-hover);border-color:var(--accent-hover);color:var(--accent-fg)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn:disabled:hover{background:var(--accent);border-color:var(--accent)}
+.btn svg{flex:none}
+
+/* Model line: a quiet fact, not a stack of clipped badges. */
+.meta{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-3);min-width:0}
+.meta .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.meta code{font-family:var(--f-num);font-size:12.5px;color:var(--text-2);font-weight:500;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── Thread ────────────────────────────────────────────────────── */
+.thread{flex:1;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){.thread{scroll-behavior:auto}}
+.thread-inner{padding:28px 0 12px;display:flex;flex-direction:column;gap:22px}
+/* With nothing said yet, the opening question owns the space instead of
+   floating above a void. */
+/* `safe` degrades to flex-start once the content is taller than the pane, so
+   centring can never push the first line out of reach on a short screen. */
+.thread.is-empty{display:flex;flex-direction:column;justify-content:center;justify-content:safe center}
+.thread.is-empty .thread-inner{padding-bottom:48px}
+
+.turn{display:flex;flex-direction:column;gap:6px}
+.turn.user{align-items:flex-end}
+.role{font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3)}
+.bubble{
+  background:var(--surface-2);border-radius:var(--r-2);padding:11px 15px;
+  max-width:min(86%,620px);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.say{max-width:70ch;overflow-wrap:anywhere;color:var(--text);line-height:1.62}
+.say>*+*{margin-top:.7em}
+.say p{white-space:pre-wrap}
+.say strong{font-weight:700}
+.say em{font-style:italic}
+.say h3,.say h4{font-family:var(--f-display);font-weight:800;letter-spacing:-.02em;line-height:1.25}
+.say h3{font-size:1.16rem;margin-top:1.1em}
+.say h4{font-size:1.02rem;margin-top:1em}
+.say ul,.say ol{padding-left:1.35em}
+.say li+li{margin-top:.28em}
+.say code{font-family:var(--f-num);font-size:.9em;background:var(--surface-2);
+  border:1px solid var(--line);border-radius:5px;padding:.08em .34em}
+.say pre{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-1);
+  padding:11px 13px;overflow-x:auto}
+.say pre code{background:none;border:none;padding:0;font-size:.88em}
+.say a{color:var(--accent);text-underline-offset:2px}
+.say hr{border:none;border-top:1px solid var(--line);margin:1em 0}
+.say.streaming>*:last-child::after{
+  content:'';display:inline-block;width:.5em;height:1.05em;margin-left:2px;
+  background:var(--accent);vertical-align:-.18em;animation:blink 1s steps(2,start) infinite;
+}
+@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.say.streaming>*:last-child::after{animation:none}}
+
+.event{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-3)}
+.event svg{flex:none;color:var(--accent)}
+.event .spin{animation:spin 1.1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.event .spin{animation:none}}
+
+.alert{
+  display:flex;gap:10px;align-items:flex-start;background:var(--danger-soft);
+  border-radius:var(--r-2);padding:12px 14px;font-size:14px;color:var(--danger);max-width:620px;
+}
+.alert svg{flex:none;margin-top:2px}
+.alert b{display:block;font-weight:700}
+.alert span{display:block;color:var(--text-2);margin-top:2px}
+
+/* ── Welcome / empty state ─────────────────────────────────────── */
+.welcome{padding:40px 0 8px;display:flex;flex-direction:column;gap:8px}
+.welcome h1{font-family:var(--f-display);font-weight:800;font-size:clamp(1.6rem,4vw,2.1rem);
+  letter-spacing:-.03em;line-height:1.1}
+.welcome p{color:var(--text-2);max-width:56ch}
+.starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:18px;max-width:640px}
+.starter{
+  text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);
+  padding:13px 15px;cursor:pointer;color:var(--text);font-size:14.5px;line-height:1.45;
+  transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease),transform var(--dur) var(--ease);
+}
+.starter:hover{border-color:var(--accent);background:var(--accent-soft);transform:translateY(-1px)}
+.starter b{display:block;font-weight:600;margin-bottom:2px}
+.starter span{color:var(--text-3);font-size:13px}
+@media (prefers-reduced-motion:reduce){.starter:hover{transform:none}}
+
+/* ── Checkout card: the money moment ───────────────────────────── */
+.checkout{
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-3);
+  box-shadow:var(--shadow-2);max-width:520px;overflow:hidden;
+}
+.checkout-h{display:flex;align-items:center;gap:9px;padding:13px 18px;border-bottom:1px solid var(--line)}
+.checkout-h svg{flex:none;color:var(--accent)}
+.checkout-h h3{font-size:14.5px;font-weight:700;letter-spacing:-.01em}
+.checkout-b{padding:16px 18px}
+.checkout-item{font-weight:600;font-size:15.5px;line-height:1.35}
+.checkout-sub{color:var(--text-2);font-size:13.5px;margin-top:3px}
+.lines{margin:15px 0 0;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:6px}
+.line{display:flex;justify-content:space-between;font-size:13.5px;color:var(--text-2)}
+.line span:last-child{font-family:var(--f-num);font-variant-numeric:tabular-nums;color:var(--text)}
+.line--total{border-top:1px solid var(--line);margin-top:6px;padding-top:11px;
+  font-size:15px;font-weight:700;color:var(--text)}
+.line--total span:last-child{font-size:1.35rem;font-weight:700;letter-spacing:-.02em}
+.checkout-f{padding:14px 18px;background:var(--surface-2);border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:9px}
+.checkout-f .btn{justify-content:center;padding:11px 16px;font-size:14.5px}
+.gate{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--text-2);line-height:1.45}
+.gate svg{flex:none;margin-top:1px;color:var(--text-3)}
+.state{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600}
+.state--ok{color:var(--ok)}
+.state--warn{color:var(--warn)}
+.state--bad{color:var(--danger)}
+.state svg{flex:none}
+
+/* ── Composer ──────────────────────────────────────────────────── */
+.composer{flex:none;background:var(--surface);border-top:1px solid var(--line);
+  padding:12px 0 max(12px,env(safe-area-inset-bottom))}
+.composer .col{display:flex;flex-direction:column;gap:10px}
+.levels{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--line);
+  border-radius:var(--r-1);padding:2px;gap:2px}
+.seg button{background:transparent;border:none;cursor:pointer;color:var(--text-3);
+  font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:6px;white-space:nowrap;
+  transition:background-color var(--dur) var(--ease),color var(--dur) var(--ease)}
+.seg button:hover{color:var(--text)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow-1)}
+.levels .hint{font-size:12.5px;color:var(--text-3)}
+
+.field{display:flex;align-items:flex-end;gap:9px;background:var(--surface-2);
+  border:1px solid var(--line-strong);border-radius:var(--r-2);padding:8px 8px 8px 14px;
+  transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field textarea{
+  flex:1;background:transparent;border:none;resize:none;outline:none;
+  font-size:15.5px;line-height:1.5;max-height:168px;min-height:26px;padding:5px 0;
+  color:var(--text);font-family:var(--f-text);
+}
+.field textarea::placeholder{color:var(--text-3)}
+.send{
+  width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:var(--r-1);
+  background:var(--accent);border:none;color:var(--accent-fg);cursor:pointer;
+  transition:background-color var(--dur) var(--ease),opacity var(--dur) var(--ease);
+}
+.send:hover:not(:disabled){background:var(--accent-hover)}
+.send:disabled{opacity:.4;cursor:not-allowed}
+.legal{font-size:12px;color:var(--text-3);text-align:center}
+
+/* ── Mobile tab bar ────────────────────────────────────────────── */
+.tabbar{display:none}
+@media (max-width:760px){
+  .navtabs{display:none}
+  .tabbar{
+    display:flex;flex:none;background:var(--surface);border-top:1px solid var(--line);
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .tabbar a{
+    flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    padding:9px 4px 8px;text-decoration:none;color:var(--text-3);font-size:11.5px;font-weight:600;
+  }
+  .tabbar a[aria-current="page"]{color:var(--accent)}
+  .tabbar svg{flex:none}
+  .col{padding:0 16px}
+  .thread-inner{padding-top:20px;gap:18px}
+  .welcome{padding-top:26px}
+  .starters{grid-template-columns:1fr}
+  .bubble{max-width:92%}
+  .checkout{max-width:100%}
+  .meta{display:none}
+}
+@media (max-width:420px){
+  body{font-size:15px}
+  .mark span{display:none}
+  .seg button{padding:5px 9px;font-size:12px}
+}
 </style>
 </head>
 <body>
-<header>
-  <span id="status-dot"></span>
-  <h1>Commerce Agent</h1>
-  <span class="badge">deepseek-v4-flash · Opencode Go</span>
-  <span class="badge">Shopify UCP + SQLite</span>
-  <select id="level" title="Thinking level" style="background:#0f3460;color:#7ec8e3;border:1px solid #2a2a4a;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600">
-    <option value="fast-direct">⚡ Fast · Direct</option>
-    <option value="medium-cautious" selected>🛡️ Medium · Cautious</option>
-    <option value="extremely-thorough">🔬 Extreme · Thorough</option>
-  </select>
-  <span style="flex:1"></span>
-  <button class="clear-btn" id="clear-btn">New Session</button>
+<a class="sr" href="#composer-input">Skip to the message box</a>
+
+<header class="appbar">
+  <!-- PRODUCT NAME: single source of truth. Rename here only. -->
+  <a class="mark" href="/">
+    <svg width="22" height="22" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      <path d="M2 6.5 13 2l11 4.5v13L13 24 2 19.5z" fill="currentColor" opacity=".14"/>
+      <path d="M2 6.5 13 2l11 4.5v13L13 24 2 19.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M2 6.5 13 11l11-4.5M13 11v13" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </svg>
+    <span>Modular</span>
+  </a>
+
+  <nav class="navtabs" aria-label="Primary">
+    <a href="/dashboard">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/></svg>
+      Wallet
+    </a>
+    <a href="/market" aria-current="page">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.5a2.5 2.5 0 0 1-2.5 2.5H8l-4 3V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5z"/></svg>
+      Agent
+    </a>
+  </nav>
+
+  <span class="spacer"></span>
+
+  <p class="meta" id="meta">
+    <span class="dot" aria-hidden="true"></span>
+    <code id="meta-model">Connecting…</code>
+  </p>
+
+  <button class="iconbtn" id="theme" type="button" aria-label="Switch to dark theme">
+    <svg class="ico-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M4.2 12H2M22 12h-2.2M6.3 6.3 4.8 4.8M19.2 19.2l-1.5-1.5M17.7 6.3l1.5-1.5M4.8 19.2l1.5-1.5"/></svg>
+    <svg class="ico-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2"/></svg>
+  </button>
+
+  <button class="btn" id="new-session" type="button">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    New
+  </button>
 </header>
 
-<div id="chat-area"></div>
-
-<div id="input-bar">
-  <input id="input" placeholder='Ask e.g. "Find me wireless headphones under $100 shipped to Singapore"' autocomplete="off">
-  <button id="send">Send</button>
+<div class="thread" id="thread">
+  <div class="col thread-inner" id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
 </div>
 
+<div class="composer">
+  <form class="col" id="composer">
+    <div class="levels">
+      <div class="seg" role="group" aria-label="Thinking level" id="levels"></div>
+      <span class="hint" id="level-hint"></span>
+    </div>
+    <div class="field">
+      <label class="sr" for="composer-input">Message the agent</label>
+      <textarea id="composer-input" rows="1" placeholder="Find trail running shoes under $150 shipped to Singapore" autocomplete="off"></textarea>
+      <button class="send" id="send" type="submit" aria-label="Send message">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M12 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <p class="legal">The agent can research and quote. It can never authorize a payment on its own.</p>
+  </form>
+</div>
+
+<nav class="tabbar" aria-label="Sections">
+  <a href="/dashboard">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/></svg>
+    Wallet
+  </a>
+  <a href="/market" aria-current="page">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.5a2.5 2.5 0 0 1-2.5 2.5H8l-4 3V6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5z"/></svg>
+    Agent
+  </a>
+</nav>
+
 <script>
-const $ = id => document.getElementById(id)
-const chatArea = $('chat-area')
+'use strict'
+const $ = (id) => document.getElementById(id)
+const log = $('log')
+const thread = $('thread')
+
+/* ── Theme ─────────────────────────────────────────────────────── */
+const media = window.matchMedia('(prefers-color-scheme: dark)')
+function isDark() {
+  const set = document.documentElement.getAttribute('data-theme')
+  return set ? set === 'dark' : media.matches
+}
+function paintTheme() {
+  $('theme').setAttribute('aria-label', isDark() ? 'Switch to light theme' : 'Switch to dark theme')
+}
+try {
+  const saved = localStorage.getItem('modular-theme')
+  if (saved === 'dark' || saved === 'light') document.documentElement.setAttribute('data-theme', saved)
+} catch { /* storage blocked; fall back to the OS preference */ }
+paintTheme()
+media.addEventListener('change', paintTheme)
+$('theme').addEventListener('click', () => {
+  const next = isDark() ? 'light' : 'dark'
+  document.documentElement.setAttribute('data-theme', next)
+  try { localStorage.setItem('modular-theme', next) } catch { /* ignore */ }
+  paintTheme()
+})
+
+/* ── Helpers ───────────────────────────────────────────────────── */
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+function money(v, cur) {
+  if (v === null || v === undefined || v === '') return '—'
+  const n = Number(v)
+  if (isNaN(n)) return String(v)
+  const c = cur || 'USD'
+  try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: c, minimumFractionDigits: 2 }).format(n) }
+  catch { return `${c} ${n.toFixed(2)}` }
+}
+/* Minimal markdown for agent replies. Everything is HTML-escaped FIRST, so the
+   only tags that can exist are the ones generated below — the model cannot
+   inject markup. Links are restricted to http(s). */
+function renderMarkdown(src) {
+  let s = escapeHtml(String(src ?? ''))
+  const blocks = []
+  s = s.replace(/```[^\n]*\n?([\s\S]*?)```/g, (m, code) =>
+    ' B' + (blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>') - 1) + ' ')
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  s = s.replace(/\*\*([^\n]+?)\*\*/g, '<strong>$1</strong>')
+  s = s.replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+
+  const out = []
+  let list = null
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null } }
+  for (const raw of s.split('\n')) {
+    const line = raw.trimEnd()
+    let m
+    if (!line.trim()) { closeList(); continue }
+    if (/^\s*(?:---+|\*\*\*+)\s*$/.test(line)) { closeList(); out.push('<hr>'); continue }
+    // `\s*` not `\s+`: mid-stream a heading arrives as bare "###", and it should
+    // resolve to an empty heading rather than flash literal hashes at the reader.
+    if ((m = line.match(/^\s*#{3,6}\s*(.*)$/))) { closeList(); out.push(`<h4>${m[1]}</h4>`); continue }
+    if ((m = line.match(/^\s*#{1,2}\s*(.*)$/))) { closeList(); out.push(`<h3>${m[1]}</h3>`); continue }
+    if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) {
+      if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul' }
+      out.push(`<li>${m[1]}</li>`); continue
+    }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
+      if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol' }
+      out.push(`<li>${m[1]}</li>`); continue
+    }
+    closeList()
+    out.push(`<p>${line}</p>`)
+  }
+  closeList()
+  return out.join('').replace(/ B(\d+) /g, (m, i) => blocks[Number(i)])
+}
+
+function atBottom() { return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120 }
+function toBottom(force) { if (force || atBottom()) thread.scrollTop = thread.scrollHeight }
+
+const ICON = {
+  spinner: '<svg class="spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
+  alert: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4h.01"/></svg>',
+  check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.4 12.4l2.5 2.5 4.7-5.2"/></svg>',
+  clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.2 2"/></svg>',
+  lock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>',
+  bag: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7.5h12l-1 13H7z"/><path d="M9.2 7.5V5.6a2.8 2.8 0 0 1 5.6 0v1.9"/></svg>',
+}
+
+/* ── Session state ─────────────────────────────────────────────── */
 let sessionId = 'session_' + Math.random().toString(36).slice(2, 10)
 let history = []
 let streaming = false
+let level = 'medium-cautious'
+let pravaWin = null
 
-function addMsg(role, content, streamingFlag) {
+/* ── Rendering ─────────────────────────────────────────────────── */
+function clearWelcome() {
+  const w = log.querySelector('.welcome')
+  if (w) w.remove()
+  thread.classList.remove('is-empty')
+}
+function addUser(text) {
+  clearWelcome()
   const el = document.createElement('div')
-  el.className = 'msg ' + role + (streamingFlag ? ' streaming' : '')
-  el.textContent = content
-  chatArea.appendChild(el)
-  chatArea.scrollTop = chatArea.scrollHeight
+  el.className = 'turn user'
+  const label = document.createElement('p'); label.className = 'role'; label.textContent = 'You'
+  const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text
+  el.append(label, b)
+  log.appendChild(el)
+  toBottom(true)
+}
+function addAgent(text, isStreaming) {
+  clearWelcome()
+  const el = document.createElement('div')
+  el.className = 'turn'
+  const label = document.createElement('p'); label.className = 'role'; label.textContent = 'Agent'
+  const body = document.createElement('div')
+  body.className = 'say' + (isStreaming ? ' streaming' : '')
+  body.innerHTML = renderMarkdown(text)
+  el.append(label, body)
+  log.appendChild(el)
+  toBottom(true)
+  return body
+}
+function addEvent(text) {
+  clearWelcome()
+  const el = document.createElement('p')
+  el.className = 'event'
+  el.innerHTML = ICON.spinner + '<span></span>'
+  el.querySelector('span').textContent = text
+  log.appendChild(el)
+  toBottom()
   return el
 }
-
-function addToolEvent(text) {
+function addError(headline, detail) {
+  clearWelcome()
   const el = document.createElement('div')
-  el.className = 'tool-event'
-  el.innerHTML = text
-  chatArea.appendChild(el)
-  chatArea.scrollTop = chatArea.scrollHeight
+  el.className = 'alert'
+  el.innerHTML = ICON.alert + '<span><b></b><span></span></span>'
+  el.querySelector('b').textContent = headline
+  el.querySelector('span > span').textContent = detail || ''
+  log.appendChild(el)
+  toBottom(true)
 }
 
-$('send').addEventListener('click', send)
-$('input').addEventListener('keydown', e => { if (e.key === 'Enter') send() })
-$('clear-btn').addEventListener('click', () => {
+const STARTERS = [
+  { t: 'Trail running shoes under $150', s: 'shipped to Singapore' },
+  { t: 'Compare two commuter headphones', s: 'noise cancelling, under $200' },
+  { t: 'A standing desk that fits 140cm', s: 'what should I check first?' },
+  { t: 'Is this worth it for me?', s: 'use my profile to decide' },
+]
+function showWelcome() {
+  const el = document.createElement('section')
+  el.className = 'welcome'
+  el.innerHTML =
+    '<h1>What are you trying to buy?</h1>' +
+    '<p>I research real merchant listings, apply what I know about you, check the claims, ' +
+    'and prepare the order. You approve every payment yourself.</p>' +
+    '<div class="starters"></div>'
+  const grid = el.querySelector('.starters')
+  STARTERS.forEach(s => {
+    const b = document.createElement('button')
+    b.type = 'button'; b.className = 'starter'
+    const strong = document.createElement('b'); strong.textContent = s.t
+    const sub = document.createElement('span'); sub.textContent = s.s
+    b.append(strong, sub)
+    b.addEventListener('click', () => {
+      $('composer-input').value = s.t + ' — ' + s.s
+      grow()
+      submit()
+    })
+    grid.appendChild(b)
+  })
+  log.appendChild(el)
+  thread.classList.add('is-empty')
+}
+
+/* ── Checkout card ─────────────────────────────────────────────── */
+function renderCheckoutCard(view) {
+  clearWelcome()
+  const p = view.product || {}
+  const q = view.quote || {}
+  const opts = (p.options || []).join(', ')
+  const cents = (n) => (n / 100).toFixed(2)
+  const bd = q.price_breakdown
+
+  const card = document.createElement('div')
+  card.className = 'checkout'
+
+  let lines = ''
+  if (bd) {
+    if (bd.subtotal_cents != null) lines += `<p class="line"><span>Subtotal</span><span>${escapeHtml(money(cents(bd.subtotal_cents), p.currency))}</span></p>`
+    if (bd.shipping_cents != null) lines += `<p class="line"><span>Shipping</span><span>${escapeHtml(money(cents(bd.shipping_cents), p.currency))}</span></p>`
+    if (bd.tax_cents != null) lines += `<p class="line"><span>Tax</span><span>${escapeHtml(money(cents(bd.tax_cents), p.currency))}</span></p>`
+  }
+  const total = money(q.final_price && q.final_price.amount, p.currency)
+
+  let footer = ''
+  if (view.status === 'quote_expired') {
+    footer = `<p class="state state--warn">${ICON.clock}That quote expired. Ask for a fresh one.</p>`
+  } else if (['quote_failed', 'payment_session_failed', 'payment_failed', 'checkout_unknown'].includes(view.status)) {
+    footer = `<p class="state state--bad">${ICON.alert}This checkout could not be completed. You can try again.</p>`
+  } else if (view.status === 'paid') {
+    footer = `<p class="state state--ok">${ICON.check}Paid. Order ${escapeHtml(view.order_id || 'placed')}.</p>`
+  } else if (view.can_confirm) {
+    footer =
+      `<button class="btn btn--primary" data-confirm type="button">Confirm and pay ${escapeHtml(total)}</button>` +
+      `<p class="gate">${ICON.lock}<span>Confirming opens your passkey approval page. Only you can authorize this charge.</span></p>`
+  } else if (view.status === 'awaiting_approval') {
+    footer = `<p class="state state--warn">${ICON.spinner}Waiting for your passkey approval…</p>`
+  } else if (view.status === 'checkout_in_progress' || view.status === 'creating_payment_session') {
+    footer = `<p class="state state--warn">${ICON.spinner}Completing the merchant checkout…</p>`
+  }
+
+  card.innerHTML =
+    `<div class="checkout-h">${ICON.bag}<h3>Confirm purchase</h3></div>` +
+    `<div class="checkout-b">` +
+      `<p class="checkout-item">${escapeHtml(p.title || 'Item')}${opts ? ' · ' + escapeHtml(opts) : ''}</p>` +
+      `<p class="checkout-sub">${escapeHtml(p.seller || p.seller_domain || 'Merchant')}${p.quantity ? ' · Qty ' + escapeHtml(String(p.quantity)) : ''}</p>` +
+      `<div class="lines">${lines}<p class="line line--total"><span>Total</span><span>${escapeHtml(total)}</span></p></div>` +
+    `</div>` +
+    (footer ? `<div class="checkout-f">${footer}</div>` : '')
+
+  log.appendChild(card)
+  toBottom(true)
+
+  const btn = card.querySelector('[data-confirm]')
+  if (btn) btn.addEventListener('click', () => confirmCheckout(view.attempt_id, card, btn))
+  return card
+}
+
+async function confirmCheckout(attemptId, card, btn) {
+  btn.disabled = true
+  btn.textContent = 'Opening approval…'
+  try {
+    const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/confirm', { method: 'POST' })
+    const d = await res.json()
+    if (d.approval_url) {
+      addEvent('Opening the approval page. Approve with your passkey or OTP.')
+      pravaWin = window.open(d.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
+      if (pravaWin) pravaWin.focus()
+      else addError('Your browser blocked the approval window', 'Allow pop-ups for this site, then confirm again.')
+      card.remove()
+      pollReconcile(attemptId)
+    } else {
+      card.remove()
+      renderCheckoutCard(d)
+    }
+  } catch (e) {
+    btn.disabled = false
+    btn.textContent = 'Confirm and pay'
+    addError('Could not open the approval page', 'Check your connection and try again.')
+  }
+}
+
+async function pollReconcile(attemptId) {
+  let tries = 0
+  let waiting = null
+  while (tries < 45) {
+    tries++
+    await new Promise(r => setTimeout(r, 3000))
+    try {
+      const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/reconcile', { method: 'POST' })
+      const d = await res.json()
+      if (d.status === 'paid') {
+        if (waiting) waiting.remove()
+        if (pravaWin && !pravaWin.closed) { pravaWin.close(); pravaWin = null }
+        renderCheckoutCard(d)
+        addAgent('Purchase complete. Order ' + (d.order_id || 'placed') +
+          (d.amount ? ' (' + money(d.amount, d.product && d.product.currency) + ')' : '') + '.')
+        return
+      }
+      if (['awaiting_approval', 'checkout_in_progress', 'creating_payment_session'].includes(d.status)) {
+        if (!waiting) waiting = addEvent('Waiting for approval, then completing checkout…')
+        continue
+      }
+      if (['payment_failed', 'quote_expired', 'checkout_unknown'].includes(d.status)) {
+        if (waiting) waiting.remove()
+        renderCheckoutCard(d)
+        return
+      }
+    } catch (e) { /* transient; keep polling */ }
+  }
+  if (waiting) waiting.remove()
+  addError('Timed out waiting for the checkout', 'Reload the page and the agent can check the order status again.')
+}
+
+function handlePravaResult(data) {
+  const r = data.result
+  if (!r || typeof r !== 'object') return
+  if (r.status && r.attempt_id) { renderCheckoutCard(r); return }
+  // A cache miss with a recovery list is for the model, not the user.
+  if (r.error && Array.isArray(r.available)) addEvent('Recovering the exact product details…')
+}
+
+/* ── Thinking levels ───────────────────────────────────────────── */
+const FALLBACK_LEVELS = {
+  'fast-direct': { label: 'Fast · Direct' },
+  'medium-cautious': { label: 'Medium · Cautious' },
+  'extremely-thorough': { label: 'Extreme · Thorough' },
+}
+const LEVEL_HINT = {
+  'fast-direct': 'Fewer searches, one deep dive.',
+  'medium-cautious': 'Cross-checks sources before recommending.',
+  'extremely-thorough': 'Widest search, most verification. Slower.',
+}
+function buildLevels(levels) {
+  const host = $('levels')
+  host.innerHTML = ''
+  Object.entries(levels).forEach(([key, v]) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.level = key
+    b.textContent = (v && v.label) || key
+    b.setAttribute('aria-pressed', String(key === level))
+    b.addEventListener('click', () => {
+      level = key
+      host.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.level === key)))
+      $('level-hint').textContent = LEVEL_HINT[key] || ''
+    })
+    host.appendChild(b)
+  })
+  $('level-hint').textContent = LEVEL_HINT[level] || ''
+}
+buildLevels(FALLBACK_LEVELS)
+
+fetch('/api/models').then(r => r.json()).then(d => {
+  if (d.thinking_levels && Object.keys(d.thinking_levels).length) buildLevels(d.thinking_levels)
+  const bits = [d.model, d.provider].filter(Boolean).join(' · ')
+  $('meta-model').textContent = bits || 'Ready'
+  $('meta').title = (d.tools ? d.tools.length + ' tools · ' : '') + (d.db || '')
+}).catch(() => { $('meta-model').textContent = 'Ready' })
+
+/* ── Composer ──────────────────────────────────────────────────── */
+const input = $('composer-input')
+function grow() {
+  input.style.height = 'auto'
+  input.style.height = Math.min(input.scrollHeight, 168) + 'px'
+}
+input.addEventListener('input', grow)
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() }
+})
+$('composer').addEventListener('submit', (e) => { e.preventDefault(); submit() })
+
+$('new-session').addEventListener('click', () => {
   history = []
   sessionId = 'session_' + Math.random().toString(36).slice(2, 10)
-  chatArea.innerHTML = ''
-  addMsg('assistant', 'New session started. How can I help you investigate, compare, or choose something today?')
+  log.innerHTML = ''
+  showWelcome()
+  input.value = ''
+  grow()
+  input.focus()
 })
 
-async function send() {
-  const text = $('input').value.trim()
+async function submit() {
+  const text = input.value.trim()
   if (!text || streaming) return
-  $('input').value = ''
-  addMsg('user', text)
+  input.value = ''
+  grow()
+  addUser(text)
   history.push({ role: 'user', content: text })
+
   streaming = true
   $('send').disabled = true
-
-  const thinkingLevel = $('level').value
   let streamEl = null
   let acc = ''
+  let thinking = addEvent('Thinking…')
+
+  function handleEvent(type, data) {
+    switch (type) {
+      case 'agent.message':
+        if (thinking) { thinking.remove(); thinking = null }
+        if (data.streaming) {
+          if (!streamEl) streamEl = addAgent('', true)
+          acc += data.content
+          streamEl.innerHTML = renderMarkdown(acc)
+          toBottom()
+        } else if (data.content && !streamEl) {
+          addAgent(data.content)
+        }
+        break
+      case 'agent.tool':
+        // Internal. Never surfaced to the user.
+        break
+      case 'agent.tool_result':
+        if (thinking) { thinking.remove(); thinking = null }
+        handlePravaResult(data)
+        break
+      case 'agent.state':
+        if (data.state === 'loading' && data.message) {
+          if (thinking) thinking.querySelector('span').textContent = data.message
+          else thinking = addEvent(data.message)
+        }
+        break
+      case 'agent.error':
+        if (thinking) { thinking.remove(); thinking = null }
+        addError('The agent hit a problem', data.message)
+        break
+    }
+  }
+
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, history, session_id: sessionId, thinking_level: thinkingLevel }),
+      body: JSON.stringify({ message: text, history, session_id: sessionId, thinking_level: level }),
     })
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
@@ -128,185 +786,29 @@ async function send() {
       buffer = events.pop() || ''
       for (const ev of events) {
         const lines = ev.split('\n')
-        const eventType = lines.find(l => l.startsWith('event: '))?.slice(7)
-        const dataLine = lines.find(l => l.startsWith('data: '))?.slice(6)
+        const type = lines.find(l => l.startsWith('event: '))
+        const dataLine = lines.find(l => l.startsWith('data: '))
         if (!dataLine) continue
-        let data
-        try { data = JSON.parse(dataLine) } catch { continue }
-        handleEvent(eventType, data)
+        let parsed
+        try { parsed = JSON.parse(dataLine.slice(6)) } catch { continue }
+        handleEvent(type ? type.slice(7) : undefined, parsed)
       }
     }
   } catch (e) {
-    addMsg('error', 'Connection error: ' + e.message)
+    addError('Lost the connection to the agent', e.message + '. Your message is still in the box history; try sending again.')
   }
 
+  if (thinking) thinking.remove()
+  if (streamEl) streamEl.classList.remove('streaming')
   if (acc) history.push({ role: 'assistant', content: acc })
   streaming = false
   $('send').disabled = false
-
-  function handleEvent(type, data) {
-    switch (type) {
-      case 'agent.message':
-        if (data.streaming) {
-          if (!streamEl) { streamEl = addMsg('assistant', '', true) }
-          acc += data.content
-          streamEl.textContent = acc
-        } else if (data.content && !streamEl) {
-          addMsg('assistant', data.content)
-        }
-        chatArea.scrollTop = chatArea.scrollHeight
-        break
-      case 'agent.tool':
-        // Tool calls are internal — not shown to the user.
-        break
-      case 'agent.tool_result':
-        handlePravaResult(data)
-        break
-      case 'agent.state':
-        if (data.state === 'loading') addToolEvent('⏳ ' + data.message)
-        break
-      case 'agent.error':
-        addMsg('error', data.message)
-        break
-    }
-  }
+  input.focus()
 }
 
-// ── Durable checkout (state machine): quote → user confirm → approve → paid ──
-let pravaWin = null
-
-function money(v, cur) {
-  if (v === null || v === undefined || v === '') return '—'
-  const n = Number(v)
-  if (isNaN(n)) return String(v)
-  const c = cur || 'USD'
-  try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: c, minimumFractionDigits: 2 }).format(n) }
-  catch { return `${c} ${n.toFixed(2)}` }
-}
-
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-}
-
-// The model's prava_checkout returns a quote (awaiting_confirmation). Show a card
-// with the merchant/item/total and a Confirm button. Only the user advances it.
-function renderCheckoutCard(view) {
-  const card = document.createElement('div')
-  card.className = 'checkout-card'
-  const p = view.product || {}
-  const q = view.quote || {}
-  const opts = (p.options || []).join(', ')
-  const breakdown = q.price_breakdown
-  const parts = []
-  if (breakdown) {
-    const cents = n => (n / 100).toFixed(2)
-    if (breakdown.subtotal_cents != null) parts.push('subtotal ' + money(cents(breakdown.subtotal_cents), p.currency))
-    if (breakdown.shipping_cents != null) parts.push('shipping ' + money(cents(breakdown.shipping_cents), p.currency))
-    if (breakdown.tax_cents != null) parts.push('tax ' + money(cents(breakdown.tax_cents), p.currency))
-  }
-  let inner = `<h3>Confirm purchase</h3>`
-  inner += `<div class="checkout-detail"><b>${escapeHtml(p.title || '')}</b>${opts ? ' — ' + escapeHtml(opts) : ''}</div>`
-  inner += `<div class="checkout-detail">Seller: ${escapeHtml(p.seller || p.seller_domain || '')}${p.quantity ? ' · Qty ' + p.quantity : ''}</div>`
-  if (parts.length) inner += `<div class="checkout-detail">${parts.join(' + ')}</div>`
-  inner += `<div class="checkout-total">${money(q.final_price?.amount, p.currency)}</div>`
-  if (view.status === 'quote_expired') {
-    inner += `<div class="checkout-warning">The quote expired. Ask the agent for a fresh quote.</div>`
-  } else if (view.status === 'quote_failed' || view.status === 'payment_session_failed' || view.status === 'payment_failed' || view.status === 'checkout_unknown') {
-    inner += `<div class="checkout-warning">The checkout could not be completed. Please try again.</div>`
-  } else if (view.status === 'paid') {
-    inner += `<div class="checkout-note">✅ Paid — order ${escapeHtml(view.order_id || 'placed')}</div>`
-  } else if (view.can_confirm) {
-    inner += `<div class="checkout-actions"><button id="confirm-btn">Confirm & Pay ${money(q.final_price?.amount, p.currency)}</button></div>`
-    inner += `<div class="checkout-note">Confirming opens your passkey approval page. Only you can authorize the charge.</div>`
-  } else if (view.status === 'awaiting_approval') {
-    inner += `<div class="checkout-note">⏳ Waiting for your passkey approval in the popup…</div>`
-  } else if (view.status === 'checkout_in_progress') {
-    inner += `<div class="checkout-note">⏳ Completing the merchant checkout…</div>`
-  }
-  card.innerHTML = inner
-  chatArea.appendChild(card)
-  chatArea.scrollTop = chatArea.scrollHeight
-  const btn = card.querySelector('#confirm-btn')
-  if (btn) btn.addEventListener('click', () => confirmCheckout(view.attempt_id, card))
-}
-
-async function confirmCheckout(attemptId, card) {
-  const btn = card.querySelector('#confirm-btn')
-  if (btn) { btn.disabled = true; btn.textContent = 'Opening approval…' }
-  try {
-    const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/confirm', { method: 'POST' })
-    const d = await res.json()
-    if (d.approval_url) {
-      addToolEvent('⏳ Opening Prava approval page — approve with your passkey/OTP.')
-      pravaWin = window.open(d.approval_url, 'pravaApproval', 'width=500,height=750,scrollbars=yes,resizable=yes')
-      if (pravaWin) pravaWin.focus()
-      pollReconcile(attemptId, card)
-    } else if (d.status === 'awaiting_confirmation') {
-      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
-      renderCheckoutCard(d)
-    } else {
-      // Terminal/failed state — refresh the card so it shows the friendly state,
-      // and surface only a brief user-facing note (technical detail stays model-side).
-      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
-      renderCheckoutCard(d)
-    }
-  } catch (e) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Pay' }
-    addToolEvent('⚠️ Could not open the approval page. Try again.')
-  }
-}
-
-async function pollReconcile(attemptId, card) {
-  let tries = 0
-  while (tries < 45) {
-    tries++
-    await new Promise(r => setTimeout(r, 3000))
-    try {
-      const res = await fetch('/api/prava/checkout/attempts/' + attemptId + '/reconcile', { method: 'POST' })
-      const d = await res.json()
-      if (d.status === 'paid') {
-        if (pravaWin && !pravaWin.closed) { pravaWin.close(); pravaWin = null }
-        renderCheckoutCard(d)
-        addMsg('assistant', '✅ Purchase complete — order ' + (d.order_id || 'placed') + (d.amount ? ' (' + money(d.amount, d.product?.currency) + ')' : '') + '.')
-        return
-      }
-      if (d.status === 'awaiting_approval' || d.status === 'checkout_in_progress' || d.status === 'creating_payment_session') {
-        if (card) card.querySelector('.checkout-note') && (card.querySelector('.checkout-note').textContent = '⏳ Waiting for approval / completing checkout…')
-        continue
-      }
-      // Terminal failure or expired quote
-      if (d.status === 'payment_failed' || d.status === 'quote_expired' || d.status === 'checkout_unknown') {
-        renderCheckoutCard(d)
-        addToolEvent('⚠️ ' + (d.status === 'quote_expired' ? 'The quote expired — ask for a fresh one.' : 'That checkout could not be completed. You can try again.'))
-        return
-      }
-    } catch (e) { /* retry */ }
-  }
-  addMsg('error', 'Timed out waiting for checkout. You can reload and check again.')
-}
-
-function handlePravaResult(data) {
-  const r = data.result
-  if (!r || typeof r !== 'object') return
-  // The model's prava_checkout returns either a checkout attempt (render the card)
-  // or a transient error. Transient errors are for the model's context only — do
-  // NOT surface raw error strings to the user; keep the chat clean.
-  if (r.status && r.attempt_id) {
-    renderCheckoutCard(r)
-    return
-  }
-  if (r.error && r.available && Array.isArray(r.available)) {
-    // The model got a cache-miss with a recovery list — that's for the model.
-    addToolEvent('⏳ The agent is recovering the exact product details…')
-  }
-}
-
-addMsg('assistant', 'Hello! I\'m your reasoning & personalizing commerce agent.\n\nI can research products across the Shopify catalog, apply your personal profile, verify claims, and help you decide. Ask me anything — e.g. "find me trail running shoes under $150" or "is this gadget right for me in Singapore?"')
-$('input').focus()
+showWelcome()
+grow()
+input.focus()
 </script>
-<nav id="bottom-nav">
-  <a href="/">Dashboard</a>
-  <a href="/market" class="active">Market</a>
-</nav>
 </body>
 </html>
