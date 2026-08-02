@@ -167,6 +167,7 @@ h1{font-size:24px;font-weight:700;letter-spacing:-0.2px}
     <div class="actions">
       <button class="act" id="mon-add">+ Watch Product</button>
       <button class="act" id="mon-refresh-all">↻ Poll All Prices</button>
+      <span id="mon-auto" class="muted" style="align-self:center;font-size:12px"></span>
       <span id="mon-msg" class="muted" style="align-self:center;font-size:12px"></span>
     </div>
     <div id="monitors-body"><div class="loading">Loading monitors…</div></div>
@@ -568,13 +569,28 @@ $('mon-add').addEventListener('click', () => {
     } catch (e) { $('mon-msg').textContent = 'Error: ' + e.message }
   })()
 })
-$('mon-refresh-all').addEventListener('click', async () => {
-  $('mon-msg').textContent = 'Polling all…'
-  const res = await fetch('/api/monitors'); const ms = await res.json()
-  for (const m of ms) { try { await fetch('/api/monitors/' + m.id + '/refresh', { method: 'POST' }) } catch {} }
-  $('mon-msg').textContent = 'All prices refreshed.'
-  loadMonitors()
-})
+// Poll all monitors' live prices (used by manual button + automatic interval).
+let monPolling = false
+async function pollAllMonitors(silent) {
+  if (monPolling) return
+  monPolling = true
+  if (!silent) $('mon-msg').textContent = 'Polling all prices…'
+  try {
+    const res = await fetch('/api/monitors'); const ms = await res.json()
+    let ok = 0
+    for (const m of ms) {
+      try {
+        const r = await fetch('/api/monitors/' + m.id + '/refresh', { method: 'POST' })
+        if (r.ok) ok++
+      } catch {}
+    }
+    if (!silent) $('mon-msg').textContent = ok ? `All prices refreshed (${ok}/${ms.length}).` : 'No monitors to poll.'
+    loadMonitors()
+  } finally {
+    monPolling = false
+  }
+}
+$('mon-refresh-all').addEventListener('click', () => pollAllMonitors(false))
 
 // ── Cart ──
 async function loadCart() {
@@ -642,6 +658,20 @@ function refresh() {
 $('refresh').addEventListener('click', refresh)
 setInterval(tick, 1000); tick()
 refresh()
+
+// ── Automatic price-monitor polling ──
+// Poll all watched products' live prices every 5 minutes (silent). Manual
+// "Poll All Prices" button also available.
+const MONITOR_POLL_MS = 5 * 60 * 1000
+let lastAutoPoll = null
+async function autoPoll() {
+  lastAutoPoll = new Date()
+  const el = $('mon-auto')
+  if (el) el.textContent = 'auto-polls every 5 min · last ' + lastAutoPoll.toLocaleTimeString()
+  try { await pollAllMonitors(true) } catch {}
+}
+setInterval(autoPoll, MONITOR_POLL_MS)
+autoPoll()
 </script>
 <nav id="bottom-nav">
   <a href="/" class="active">Dashboard</a>
