@@ -279,6 +279,10 @@ dialog.picker::backdrop{background:rgba(10,11,14,.5)}
 .state--warn{color:var(--warn)}
 .state--bad{color:var(--danger)}
 .state svg{flex:none}
+.setup{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--warn)}
+.setup svg{flex:none;margin-top:1px}
+.setup b{display:block;font-weight:700;font-size:13.5px}
+.setup em{display:block;font-style:normal;color:var(--text-2);margin-top:3px;line-height:1.45}
 
 /* ── Composer ──────────────────────────────────────────────────── */
 .composer{flex:none;background:var(--surface);border-top:1px solid var(--line);
@@ -770,8 +774,25 @@ function renderCheckoutCard(view) {
   }
   const total = money(amount, p.currency)
 
+  // A missing setup step is not a transient error: retrying it never works, so
+  // it gets named instead of hidden behind the generic failure copy.
+  const SETUP = {
+    AGENT_NOT_LINKED: {
+      title: 'This workspace has no linked payment agent',
+      detail: 'Checkout signs every request with an agent key that has not been created yet. Nothing you do here will change that until it is set up.',
+    },
+    DELIVERY_DETAILS_REQUIRED: {
+      title: 'A delivery address and phone are needed first',
+      detail: 'A physical-goods quote cannot be opened until the wallet has a default address and a contact number.',
+    },
+  }
+  const setup = view.error && SETUP[view.error.code]
+
   let footer = ''
-  if (view.status === 'quote_expired') {
+  if (setup) {
+    footer = `<div class="setup">${ICON.alert}<span><b>${escapeHtml(setup.title)}</b>` +
+      `<em>${escapeHtml(setup.detail)}</em></span></div>`
+  } else if (view.status === 'quote_expired') {
     footer = `<p class="state state--warn">${ICON.clock}That quote expired. Ask for a fresh one.</p>`
   } else if (['quote_failed', 'payment_session_failed', 'payment_failed', 'checkout_unknown'].includes(view.status)) {
     footer = `<p class="state state--bad">${ICON.alert}This checkout could not be completed. You can try again.</p>`

@@ -22,6 +22,18 @@ export function getAgent() {
   }
 }
 
+// Why the agent is unusable, for the readiness preflight.
+export function agentStatus() {
+  const path = cfg.agentStatePath
+  let raw = null
+  try { raw = JSON.parse(fs.readFileSync(path, 'utf-8')) } catch (e) {
+    return { linked: false, path, reason: e.code === 'ENOENT' ? 'missing' : 'unreadable' }
+  }
+  if (!raw.linked) return { linked: false, path, reason: 'not-approved' }
+  if (!raw.agentId || !raw.privateKey) return { linked: false, path, reason: 'incomplete' }
+  return { linked: true, path, agentId: raw.agentId }
+}
+
 function signRequest(privateKeyBase64, timestamp, body) {
   const key = createPrivateKey({ key: Buffer.from(privateKeyBase64, 'base64'), format: 'der', type: 'pkcs8' })
   return sign(null, Buffer.from(timestamp + body), key).toString('base64')
@@ -30,7 +42,12 @@ function signRequest(privateKeyBase64, timestamp, body) {
 export function walletReq(method, urlPath, body) {
   return new Promise((resolve) => {
     const a = getAgent()
-    if (!a) { resolve({ status: 0, error: 'No linked agent — run prava setup first' }); return }
+    // Coded, because this is a setup problem the operator can fix, not a
+    // transient failure that retrying will clear.
+    if (!a) {
+      resolve({ status: 0, code: 'AGENT_NOT_LINKED', error: 'No linked agent — run prava setup first' })
+      return
+    }
     const bodyStr = body !== undefined ? JSON.stringify(body) : ''
     const timestamp = Math.floor(Date.now() / 1000).toString()
     const signature = signRequest(a.privateKey, timestamp, bodyStr)
@@ -102,7 +119,7 @@ function safeError(response, fallback) {
   const body = response.body
   const nested = typeof body === 'object' && body ? (body.error || body.data?.error || {}) : {}
   const message = nested.message || body?.message || body?.data?.failure_reason || response.error || `${fallback} (HTTP ${response.status || 0})`
-  const code = nested.code || body?.code || null
+  const code = nested.code || body?.code || response.code || null
   const status = Number(response.status || 0)
   return {
     message,

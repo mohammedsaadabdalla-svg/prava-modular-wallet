@@ -800,7 +800,7 @@ document.addEventListener('click', (e) => {
 window.addEventListener('popstate', () => render(currentRoute()))
 
 /* ── Data ──────────────────────────────────────────────────────── */
-const DATA = { cards: [], mandates: [], monitors: [], cart: { items: [], merchants: [] }, txns: [] }
+const DATA = { cards: [], mandates: [], monitors: [], cart: { items: [], merchants: [] }, txns: [], health: null }
 let FILTER = 'all'
 const isRecurring = (m) => {
   const f = String(m.recurringFrequency || '').toLowerCase()
@@ -879,6 +879,12 @@ function paintCounts() {
 function renderHome() {
   // Attention: the dashboard's job is to say what is wrong before you look.
   const items = []
+  // A blocked checkout outranks everything else — it is the one fault that
+  // makes the agent look broken mid-purchase.
+  const health = DATA.health
+  if (health && health.ready === false && (health.blockers || []).length) {
+    health.blockers.forEach(b => items.push(['bad', I.alert, b.title, b.detail, null]))
+  }
   const failed = DATA.txns.filter(t => ['DECLINED', 'FAILED'].includes(String(t.status || '').toUpperCase()))
   if (failed.length) items.push(['bad', I.alert, `${failed.length} charge${failed.length === 1 ? '' : 's'} did not settle`,
     'Open the ledger to see which merchant and why.', '/ledger'])
@@ -1377,6 +1383,8 @@ async function loadMandates() {
 async function loadMonitors() { DATA.monitors = await getJSON('/api/monitors').catch(() => []) || [] }
 async function loadCart() { DATA.cart = await getJSON('/api/cart').catch(() => ({ items: [], merchants: [] })) || { items: [], merchants: [] } }
 async function loadTxns() { DATA.txns = await getJSON('/api/transactions').catch(() => []) || [] }
+// Never let a health probe break the dashboard; absent health just means no banner.
+async function loadHealth() { DATA.health = await getJSON('/api/health/checkout').catch(() => null) }
 
 async function refreshAll() {
   const btn = $('refresh')
@@ -1389,7 +1397,7 @@ async function refreshAll() {
   try {
     await Promise.all([
       loadCards().catch(() => { toast('err', "Couldn't load your cards", 'Press refresh to try again.') }),
-      loadMandates(), loadMonitors(), loadCart(), loadTxns(),
+      loadMandates(), loadMonitors(), loadCart(), loadTxns(), loadHealth(),
     ])
   } finally {
     renderHome(); renderCards(); renderMandates(); renderMonitors(); renderCart(); renderLedger()

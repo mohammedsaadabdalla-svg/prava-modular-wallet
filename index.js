@@ -1,8 +1,12 @@
 import https from 'node:https'
 import { execSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import cfg from './lib/sandbox-config.js'
 
-const CLI_BIN = new URL('./lib/prava-wrap', import.meta.url).pathname
+// fileURLToPath, not URL.pathname: on Windows the latter yields "/C:/Users/…",
+// whose leading slash is not a runnable path. prava-wrap is an ESM script with
+// a shebang, so it is launched through this Node binary rather than executed.
+const CLI_BIN = fileURLToPath(new URL('./lib/prava-wrap', import.meta.url))
 
 export function apiReq(method, urlPath, body) {
   return new Promise((resolve) => {
@@ -31,25 +35,28 @@ export function apiReq(method, urlPath, body) {
   })
 }
 
-function sh(cmd) {
+// stderr is captured through stdio rather than a `2>/dev/null` redirect, which
+// only exists in a POSIX shell and fails outright under cmd.exe.
+function runCli(args) {
+  const cmd = `"${process.execPath}" "${CLI_BIN}" ${args}`
   try {
-    const out = execSync(cmd, { timeout: 60000, encoding: 'utf-8', shell: true })
-    return { success: true, data: out.trim() }
+    const out = execSync(cmd, { timeout: 60000, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] })
+    return { success: true, data: (out || '').trim() }
   } catch (err) {
-    const msg = err.stderr?.trim() || err.message
+    const msg = (err.stderr || '').trim() || err.message
     return { success: false, error: msg }
   }
 }
 
 export function pravaCli(args) {
-  const r = sh(`${CLI_BIN} ${args} --json 2>/dev/null`)
+  const r = runCli(`${args} --json`)
   if (!r.success) return r
   try { return { success: true, data: JSON.parse(r.data) } }
   catch { return { success: false, error: 'Invalid JSON from CLI: ' + r.data.slice(0, 100) } }
 }
 
 export function pravaCliRaw(args) {
-  return sh(`${CLI_BIN} ${args} 2>/dev/null`)
+  return runCli(args)
 }
 
 export function ok(res, data) {

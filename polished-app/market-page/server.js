@@ -1419,6 +1419,56 @@ function readBody(req) {
   })
 }
 
+// Report every prerequisite the Browser-Harness checkout needs, in the order
+// handlePravaCheckout enforces them, so the first blocker is never a surprise.
+async function handleCheckoutHealth(res) {
+  const agent = wallet.agentStatus()
+  const blockers = []
+
+  if (!agent.linked) {
+    blockers.push({
+      code: 'AGENT_NOT_LINKED',
+      title: 'No agent is linked',
+      detail: agent.reason === 'missing'
+        ? `No agent key at ${agent.path}. The checkout signs every wallet request with it.`
+        : `The agent key at ${agent.path} is ${agent.reason}.`,
+      fix: 'npm i -g @prava-sdk/cli, then: prava setup --name "Modular" --platform web, approve the URL, then prava setup poll',
+    })
+    // Everything downstream signs with that key, so stop here.
+    return sendJson(res, 200, { ready: false, agent, addresses: null, blockers })
+  }
+
+  const addresses = await wallet.listAddresses()
+  if (!addresses.success) {
+    blockers.push({
+      code: addresses.error?.code || 'ADDRESS_LOOKUP_FAILED',
+      title: 'Could not read your delivery addresses',
+      detail: addresses.error?.message || 'The wallet API did not answer.',
+      fix: 'Check the agent link is still approved: prava status',
+    })
+    return sendJson(res, 200, { ready: false, agent, addresses: null, blockers })
+  }
+
+  const hasDefault = (addresses.data || []).some(a => a.isDefault)
+  const hasPhone = !!addresses.has_phone
+  if (!hasDefault || !hasPhone) {
+    blockers.push({
+      code: 'DELIVERY_DETAILS_REQUIRED',
+      title: !hasDefault && !hasPhone ? 'No default address or contact phone'
+        : !hasDefault ? 'No default delivery address' : 'No contact phone',
+      detail: 'A physical-goods quote cannot be opened without both.',
+      fix: 'prava shop address add …, then prava shop address set-default --address-id <id>',
+    })
+  }
+
+  sendJson(res, 200, {
+    ready: blockers.length === 0,
+    agent,
+    addresses: { count: (addresses.data || []).length, has_default: hasDefault, has_phone: hasPhone },
+    blockers,
+  })
+}
+
 async function handleChat(req, res) {
   const body = await readBody(req)
   const userMessage = body.message
@@ -1507,6 +1557,13 @@ function handle(req, res) {
 
   if (pathname === '/api/providers' && method === 'GET') {
     sendJson(res, 200, { default_provider: DEFAULT_PROVIDER, default_model: MODEL, providers: listProviders() })
+    return
+  }
+
+  // Checkout readiness. The Browser-Harness path has prerequisites that only
+  // announce themselves mid-purchase; this reports them up front.
+  if (pathname === '/api/health/checkout' && method === 'GET') {
+    handleCheckoutHealth(res)
     return
   }
 
