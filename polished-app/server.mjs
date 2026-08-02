@@ -15,9 +15,13 @@ import { handle as marketHandle } from './market-page/server.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const LANDING_HTML = path.resolve(__dirname, 'landing-page', 'index.html')
-const DASHBOARD_HTML = path.resolve(__dirname, 'dashboard-page', 'index.html')
+const APP_HTML = path.resolve(__dirname, 'app', 'index.html')
 const MARKET_HTML = path.resolve(__dirname, 'market-page', 'index.html')
 const ASSETS_DIR = path.resolve(__dirname, 'assets')
+
+// The app shell owns these routes and switches views client-side, so each one
+// is linkable and the back button works.
+const APP_ROUTES = new Set(['/home', '/wallet', '/watchlist', '/cart', '/ledger'])
 
 const PORT = Number(process.env.POLISHED_PORT || 3500)
 
@@ -99,8 +103,13 @@ function serve(req, res) {
   if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
     return sendHtml(res, LANDING_HTML)
   }
+  // The old single-page dashboard split into the app shell's sections.
   if (req.method === 'GET' && (pathname === '/dashboard' || pathname === '/dashboard/')) {
-    return sendHtml(res, DASHBOARD_HTML)
+    res.writeHead(302, { Location: '/home' })
+    return res.end()
+  }
+  if (req.method === 'GET' && APP_ROUTES.has(pathname.replace(/\/+$/, '') || '/home')) {
+    return sendHtml(res, APP_HTML)
   }
   if (req.method === 'GET' && (pathname === '/market' || pathname === '/market/')) {
     return sendHtml(res, MARKET_HTML)
@@ -115,6 +124,7 @@ function serve(req, res) {
 http.createServer(serve).listen(PORT, () => {
   console.log(`Polished App running at http://localhost:${PORT}`)
   console.log(`  /           → Landing page`)
-  console.log(`  /dashboard  → Wallet (cards, mandates, subscriptions, transactions, cart, price monitors)`)
+  console.log(`  /home       → App shell: Home, Wallet, Watchlist, Cart, Ledger`)
   console.log(`  /market     → Commerce agent`)
+  console.log(`  /dashboard  → redirects to /home`)
 })

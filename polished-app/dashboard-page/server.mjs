@@ -1,5 +1,4 @@
 import http from 'node:http'
-import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -10,7 +9,6 @@ import * as ucp from './ucp.js'
 import * as wallet from './wallet.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const HTML_PATH = path.resolve(__dirname, 'index.html')
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -28,9 +26,11 @@ async function handle(req, res) {
   const pathname = url.pathname
   const method = req.method
 
+  // This module is the wallet API. The UI is served by the app shell in
+  // ../server.mjs, which owns /home, /wallet, /watchlist, /cart and /ledger.
   if (pathname === '/' && method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end(fs.readFileSync(HTML_PATH, 'utf-8'))
+    res.writeHead(302, { Location: '/home' })
+    res.end()
     return
   }
 
@@ -359,4 +359,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   })
 }
 
-export { handle, HTML_PATH }
+export { handle }
