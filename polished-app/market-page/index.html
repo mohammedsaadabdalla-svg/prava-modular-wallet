@@ -744,9 +744,20 @@ function renderCheckoutCard(view) {
   clearWelcome()
   const p = view.product || {}
   const q = view.quote || {}
-  const opts = (p.options || []).join(', ')
+  // Variant options arrive as {name,label} objects; joining them raw printed
+  // "[object Object]" on the card.
+  const opts = (p.options || [])
+    .map(o => (typeof o === 'string' ? o : [o.name, o.label || o.value].filter(Boolean).join(': ')))
+    .filter(Boolean)
+    .join(', ')
   const cents = (n) => (n / 100).toFixed(2)
   const bd = q.price_breakdown
+  const amount = q.final_price && q.final_price.amount
+  const hasTotal = amount !== null && amount !== undefined && amount !== ''
+  const failed = ['quote_failed', 'payment_session_failed', 'payment_failed', 'checkout_unknown', 'quote_expired'].includes(view.status)
+  const heading = view.status === 'paid' ? 'Purchase complete'
+    : failed ? "Checkout didn't complete"
+    : 'Confirm purchase'
 
   const card = document.createElement('div')
   card.className = 'checkout'
@@ -757,7 +768,7 @@ function renderCheckoutCard(view) {
     if (bd.shipping_cents != null) lines += `<p class="line"><span>Shipping</span><span>${escapeHtml(money(cents(bd.shipping_cents), p.currency))}</span></p>`
     if (bd.tax_cents != null) lines += `<p class="line"><span>Tax</span><span>${escapeHtml(money(cents(bd.tax_cents), p.currency))}</span></p>`
   }
-  const total = money(q.final_price && q.final_price.amount, p.currency)
+  const total = money(amount, p.currency)
 
   let footer = ''
   if (view.status === 'quote_expired') {
@@ -777,11 +788,15 @@ function renderCheckoutCard(view) {
   }
 
   card.innerHTML =
-    `<div class="checkout-h">${ICON.bag}<h3>Confirm purchase</h3></div>` +
+    `<div class="checkout-h">${ICON.bag}<h3>${escapeHtml(heading)}</h3></div>` +
     `<div class="checkout-b">` +
       `<p class="checkout-item">${escapeHtml(p.title || 'Item')}${opts ? ' · ' + escapeHtml(opts) : ''}</p>` +
       `<p class="checkout-sub">${escapeHtml(p.seller || p.seller_domain || 'Merchant')}${p.quantity ? ' · Qty ' + escapeHtml(String(p.quantity)) : ''}</p>` +
-      `<div class="lines">${lines}<p class="line line--total"><span>Total</span><span>${escapeHtml(total)}</span></p></div>` +
+      // No total is honest when the quote never priced. An em-dash beside the
+      // word "Total" reads like a bug, so the row is omitted instead.
+      (hasTotal || lines
+        ? `<div class="lines">${lines}${hasTotal ? `<p class="line line--total"><span>Total</span><span>${escapeHtml(total)}</span></p>` : ''}</div>`
+        : '') +
     `</div>` +
     (footer ? `<div class="checkout-f">${footer}</div>` : '')
 
