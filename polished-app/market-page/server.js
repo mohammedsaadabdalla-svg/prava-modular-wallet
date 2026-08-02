@@ -240,17 +240,16 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'prava_checkout',
-      description: "Send a product variant to checkout through Prava's Browser Harness. Quotes the LIVE total (incl. shipping/tax) at the merchant, mints a Prava payment session for that exact total, and returns an approval URL. The user must open the URL and approve with a passkey/OTP; after approval this tool polls for the credentials and completes the merchant checkout automatically. Requires a default delivery address on the Prava account. Pass EITHER (product_id from a get_product/search result — the server resolves the exact variant) OR (variant_id + seller_domain from get_cached_product).",
+      description: "Create a LIVE quote for an exact, already-fetched product variant through Prava's Browser Harness. This tool NEVER charges, creates a payment session, or opens a passkey page. It returns an attempt_id and the binding total; the app shows the user a separate confirmation button. Call get_product first and copy ALL ids verbatim. Never call this with only a product_id, invented ids, or an unspecified size/color.",
       parameters: {
         type: 'object',
         properties: {
-          product_id: { type: 'string', description: 'A REAL product id that appears verbatim in a search_products/get_product result (e.g. gid://shopify/p/…). The server looks up the exact variant. Prefer this.' },
-          variant_id: { type: 'string', description: "The variant gid://shopify/ProductVariant/… from get_cached_product (only when not passing product_id)" },
-          seller_domain: { type: 'string', description: 'Merchant domain of that offer, e.g. "us.sennheiser-hearing.com"' },
-          product_title: { type: 'string', description: 'Human-readable product title for the payment session' },
+          product_id: { type: 'string', description: 'The REAL product id returned by get_product and cached by the server.' },
+          variant_id: { type: 'string', description: 'The exact REAL variant id from that get_product result, including the user-selected size/color.' },
+          seller_domain: { type: 'string', description: 'The exact seller_domain on that same variant.' },
           quantity: { type: 'number', description: 'Quantity (default 1)' },
-          approve: { type: 'boolean', description: 'Set true on a SECOND call, after the user has approved in the popup, to complete the checkout and pay.' },
         },
+        required: ['product_id', 'variant_id', 'seller_domain'],
       },
     },
   },
@@ -376,16 +375,15 @@ Your mission: help the user make the RIGHT decision, personalized to them. You r
 - list_data_sources / add_data_source → the external source registry.
 - record_decision / list_decisions → decision log + review triggers.
 - save_session_note / get_session_notes → working memory for this session.
-- prava_checkout → when the user has chosen a product and wants to buy, call it with the product_id (copy it verbatim from a search result) to quote the live total via Prava's Browser Harness, mint a payment session, and get an approval_url. Tell the user to open the URL and approve with their passkey/OTP. After they approve, call prava_checkout AGAIN with approve=true (pass the returned session_id + checkout_session_id) to complete the merchant checkout and pay. Never claim a purchase is complete until a prava_checkout approve=true call returns status: "paid".
+- prava_checkout → creates a live, binding quote for one exact cached variant. It never charges. The app—not the model—shows a dedicated final-total confirmation button, creates the payment session, and reconciles the checkout.
 
 ## Buying with Prava (checkout protocol)
-1. Only call prava_checkout after the user has EXPLICITLY chosen a product and accepted the quoted price.
-2. The SIMPLEST way to buy: call prava_checkout with the product_id parameter (a REAL id copied verbatim from a search_products/get_product result). The server resolves the exact variant + seller. You do NOT need to know the variant_id.
-3. NEVER invent or guess product_id, variant_id, or seller_domain. Only copy ids that appear verbatim in tool results.
-4. Once the user has chosen a product and confirmed they want to buy it, STOP searching. Do not call search_products or get_product again "to find a cheaper option" — the choice is locked. If a cheaper listing exists in results you already have, you may mention it, but proceed with what the user confirmed.
-5. Stage 1 returns an approval_url — share it with the user and wait for their passkey/OTP approval. Do NOT claim success yet.
-6. Stage 2 (approve=true) polls the session; if it returns awaiting_approval, tell the user to finish approving and retry.
-7. When it returns status "paid", report the order and the amount paid.
+1. Before a quote, call get_product for the selected product and identify one REAL in-stock variant: seller, color, size, quantity, and variant_id. If size/color is not known, ask; never choose a default for the user.
+2. Call prava_checkout with the exact product_id + variant_id + seller_domain copied from get_product. NEVER invent or guess any id.
+3. A successful result means a quote is ready, NOT that a payment is authorized. Tell the user that the app is showing the final merchant, item, and total for a separate confirmation. Do not claim a purchase is complete.
+4. Never call a payment-session or approval action yourself: only the user-facing confirmation button can advance a quote to payment.
+5. Once the user has chosen a product, STOP searching or swapping offers unless they explicitly ask to change it. If a quote fails, explain the stored, specific failure and offer alternatives; do not fabricate the cause.
+6. Report success only when the app returns status "paid" with an order confirmation. A checkout with an unknown outcome must be reconciled before retrying.
 
 ## SOURCE DISCOVERY & REGISTRATION (IMPORTANT)
 The external source registry is NOT pre-populated. You must DISCOVER and REGISTER authoritative sources yourself:
@@ -497,136 +495,371 @@ async function handleSearchWeb(args) {
   }
 }
 
+// ── Durable Prava checkout state machine ────────────────────
+// The LLM can request a quote, but it cannot advance a quote into a payment.
+// That transition happens only through the user's explicit UI confirmation.
+
+function errorInfo(error, fallback) {
+  if (!error) return { message: fallback, code: null, status: 0, response_id: null, retryable: false }
+  if (typeof error === 'string') return { message: error, code: null, status: 0, response_id: null, retryable: false }
+  return {
+    message: error.message || fallback,
+    code: error.code || null,
+    status: Number(error.status || 0),
+    response_id: error.response_id || null,
+    retryable: !!error.retryable,
+  }
+}
+
+function quoteIsExpired(attempt) {
+  return !!attempt.quote_expires_at && !Number.isNaN(Date.parse(attempt.quote_expires_at)) && Date.parse(attempt.quote_expires_at) <= Date.now()
+}
+
+function checkoutPublicView(attempt) {
+  if (!attempt) return null
+  const quote = attempt.quote_data || null
+  const terminalSuccess = attempt.status === 'paid'
+  return {
+    attempt_id: attempt.attempt_id,
+    status: attempt.status,
+    product: {
+      title: attempt.product_title,
+      variant_title: attempt.variant_title,
+      options: attempt.variant_options || [],
+      seller: attempt.seller_name || attempt.seller_domain,
+      seller_domain: attempt.seller_domain,
+      quantity: attempt.quantity,
+      item_price: attempt.item_price,
+      currency: attempt.currency,
+    },
+    quote: quote ? {
+      final_price: quote.final_price || null,
+      price_breakdown: quote.price_breakdown || null,
+      selected_shipping: quote.selected_shipping || null,
+      expires_at: attempt.quote_expires_at,
+    } : null,
+    order_id: terminalSuccess ? attempt.merchant_order_id : null,
+    amount: terminalSuccess ? attempt.final_amount : null,
+    can_confirm: attempt.status === 'awaiting_confirmation' && !quoteIsExpired(attempt),
+    error: terminalSuccess || !attempt.last_error_message ? null : {
+      code: attempt.last_error_code || null,
+      message: attempt.last_error_message,
+      status: attempt.last_http_status || null,
+      response_id: attempt.last_response_id || null,
+    },
+  }
+}
+
+function merchantUrlForVariant(variant) {
+  try {
+    if (variant.checkout_url) return new URL(variant.checkout_url).origin
+  } catch {}
+  return 'https://' + variant.seller_domain
+}
+
+function optionSummary(options) {
+  return (options || []).map(o => (o.name ? o.name + ': ' : '') + (o.label || '')).filter(Boolean).join(', ')
+}
+
+function resolveExactVariant(args) {
+  if (!args.product_id || !args.variant_id || !args.seller_domain) {
+    return { error: 'Checkout needs the exact product_id, variant_id, and seller_domain from get_product. Fetch product details and ask for a size/color first.' }
+  }
+  const found = db.findCachedVariant(args.product_id, args.variant_id, args.seller_domain)
+  if (!found) {
+    return { error: 'That product/variant/seller combination is not in the verified product cache. Call get_product, then copy the exact in-stock variant values; do not invent ids.' }
+  }
+  if (found.variant.available === false) return { error: 'That exact variant is no longer available. Fetch the product again and ask the user to choose another size/color.' }
+  return found
+}
+
+function quoteErrorPatch(error) {
+  const e = errorInfo(error, 'Unable to create a live quote')
+  return {
+    last_error_code: e.code,
+    last_error_message: e.message,
+    last_http_status: e.status || null,
+    last_response_id: e.response_id,
+  }
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+async function quoteWithBoundedRetry(variantId, sellerDomain, quantity) {
+  let lastError = null
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const quote = await wallet.shopQuote(variantId, sellerDomain, { quantity })
+    if (quote.success) return { quote, attempts: attempt }
+    lastError = quote.error
+    if (!errorInfo(lastError, '').retryable || attempt === 2) break
+    await delay(700)
+  }
+  return { quote: null, error: lastError, attempts: 2 }
+}
+
 async function handlePravaCheckout(args) {
-  // Stage 2 (approve=true): poll the session, then pay the quoted merchant checkout.
-  if (args.approve) {
-    if (!args.session_id || !args.checkout_session_id) {
-      return JSON.stringify({ error: 'approve=true requires session_id and checkout_session_id (from the first prava_checkout call)' })
+  const userId = args.user_id || 'demo_user'
+  const resolved = resolveExactVariant(args)
+  if (resolved.error) return JSON.stringify({ error: resolved.error })
+
+  const quantity = Math.max(1, Math.min(10, Math.floor(Number(args.quantity) || 1)))
+  const { product, variant } = resolved
+  const reusable = db.findReusableCheckoutAttempt(userId, variant.id, variant.seller_domain)
+  if (reusable && !quoteIsExpired(reusable)) return JSON.stringify(checkoutPublicView(reusable))
+  if (reusable && quoteIsExpired(reusable)) db.updateCheckoutAttempt(reusable.attempt_id, { status: 'quote_expired' }, userId)
+
+  let attempt = db.createCheckoutAttempt({
+    attempt_id: 'chk_' + randomUUID().slice(0, 12),
+    user_id: userId,
+    status: 'quoting',
+    product_id: product.product_id,
+    variant_id: variant.id,
+    seller_domain: variant.seller_domain,
+    seller_name: variant.seller || null,
+    merchant_url: merchantUrlForVariant(variant),
+    product_title: product.title,
+    variant_title: variant.title || null,
+    variant_options: variant.options || [],
+    quantity,
+    item_price: variant.price || null,
+    currency: variant.currency || product.snapshot?.price_range?.currency || 'USD',
+  })
+
+  const addresses = await wallet.listAddresses()
+  if (!addresses.success) {
+    attempt = db.updateCheckoutAttempt(attempt.attempt_id, { status: 'quote_failed', ...quoteErrorPatch(addresses.error) }, userId)
+    return JSON.stringify(checkoutPublicView(attempt))
+  }
+  if (!addresses.data.some(a => a.isDefault) || !addresses.has_phone) {
+    attempt = db.updateCheckoutAttempt(attempt.attempt_id, {
+      status: 'quote_failed',
+      last_error_code: 'DELIVERY_DETAILS_REQUIRED',
+      last_error_message: 'A default delivery address and contact phone are required before a physical-goods quote can be opened.',
+    }, userId)
+    return JSON.stringify(checkoutPublicView(attempt))
+  }
+
+  const quoted = await quoteWithBoundedRetry(variant.id, variant.seller_domain, quantity)
+  if (!quoted.quote) {
+    attempt = db.updateCheckoutAttempt(attempt.attempt_id, {
+      status: 'quote_failed',
+      quote_attempts: quoted.attempts,
+      ...quoteErrorPatch(quoted.error),
+    }, userId)
+    return JSON.stringify(checkoutPublicView(attempt))
+  }
+
+  const quoteData = quoted.quote.data || {}
+  const finalPrice = quoteData.final_price || {}
+  if (!finalPrice.amount || !quoteData.checkout_session_id) {
+    attempt = db.updateCheckoutAttempt(attempt.attempt_id, {
+      status: 'quote_failed',
+      quote_attempts: quoted.attempts,
+      last_error_code: 'INVALID_QUOTE',
+      last_error_message: 'The merchant returned a quote without a binding total or checkout session. Please try again later.',
+    }, userId)
+    return JSON.stringify(checkoutPublicView(attempt))
+  }
+
+  // A missing expiry must not turn into an indefinitely payable quote. Use a
+  // conservative local expiry while preserving a merchant-provided one.
+  const expiresAt = quoteData.expires_at || new Date(Date.now() + 10 * 60 * 1000).toISOString()
+  attempt = db.updateCheckoutAttempt(attempt.attempt_id, {
+    status: 'awaiting_confirmation',
+    currency: finalPrice.currency || attempt.currency,
+    quote_data: {
+      final_price: finalPrice,
+      price_breakdown: quoteData.price_breakdown || null,
+      selected_shipping: quoteData.selected_shipping || null,
+    },
+    checkout_session_id: quoteData.checkout_session_id,
+    quote_expires_at: expiresAt,
+    quote_attempts: quoted.attempts,
+    last_error_code: null,
+    last_error_message: null,
+    last_http_status: null,
+    last_response_id: null,
+  }, userId)
+  return JSON.stringify(checkoutPublicView(attempt))
+}
+
+async function confirmCheckoutAttempt(attemptId, userId = 'demo_user') {
+  let attempt = db.getCheckoutAttempt(attemptId, userId)
+  if (!attempt) return { error: 'Checkout attempt not found.' }
+  if (attempt.status === 'awaiting_approval') return { ...checkoutPublicView(attempt), message: 'Approval is already in progress. Finish it in the existing Prava window.' }
+  if (attempt.status !== 'awaiting_confirmation') return { ...checkoutPublicView(attempt), error: { message: 'This checkout cannot be confirmed from its current state.' } }
+  if (quoteIsExpired(attempt)) {
+    attempt = db.updateCheckoutAttempt(attemptId, { status: 'quote_expired', last_error_code: 'QUOTE_EXPIRED', last_error_message: 'The live quote expired before confirmation. Create a new quote.' }, userId)
+    return checkoutPublicView(attempt)
+  }
+
+  // This state change acts as a local single-flight lock. If the session-create
+  // request has an unknown network outcome, we do not mint a second session.
+  db.updateCheckoutAttempt(attemptId, { status: 'creating_payment_session' }, userId)
+  const quote = attempt.quote_data || {}
+  const total = quote.final_price?.amount
+  const currency = quote.final_price?.currency || attempt.currency || 'USD'
+  const description = attempt.product_title + (optionSummary(attempt.variant_options) ? ' — ' + optionSummary(attempt.variant_options) : '')
+  const session = await prava.createSession({
+    totalAmount: total,
+    currency,
+    merchant: { name: attempt.seller_name || attempt.seller_domain, url: attempt.merchant_url, country_code_iso2: 'US' },
+    product: [{ description, unit_price: total, quantity: 1 }],
+  })
+  if (!session.success) {
+    const info = errorInfo(session.error, 'Failed to create payment session')
+    const nextStatus = info.retryable ? 'payment_session_unknown' : 'payment_session_failed'
+    attempt = db.updateCheckoutAttempt(attemptId, { status: nextStatus, ...quoteErrorPatch(info) }, userId)
+    return checkoutPublicView(attempt)
+  }
+
+  let approvalUrl
+  try {
+    approvalUrl = new URL(session.data.iframe_url)
+    approvalUrl.searchParams.set('session_token', session.data.session_token)
+  } catch {
+    attempt = db.updateCheckoutAttempt(attemptId, {
+      status: 'payment_session_unknown',
+      last_error_code: 'INVALID_PAYMENT_SESSION',
+      last_error_message: 'Prava created a payment session but returned an invalid approval URL. Do not retry automatically.',
+    }, userId)
+    return checkoutPublicView(attempt)
+  }
+
+  attempt = db.updateCheckoutAttempt(attemptId, {
+    status: 'awaiting_approval',
+    prava_session_id: session.data.session_id,
+    payment_session_expires_at: session.data.expires_at || null,
+    last_error_code: null,
+    last_error_message: null,
+    last_http_status: null,
+    last_response_id: null,
+  }, userId)
+  // The approval URL contains a short-lived session token, so return it only
+  // for this request; it is intentionally never written to the database.
+  return { ...checkoutPublicView(attempt), approval_url: approvalUrl.toString() }
+}
+
+async function reportCheckoutOutcome(attempt, txnRefId, txnStatus, checkout) {
+  if (!txnRefId) return null
+  const report = await prava.reportPaymentStatus(attempt.prava_session_id, txnRefId, txnStatus, {
+    amount_paid: checkout?.data?.amount?.amount || checkout?.data?.amount || null,
+  })
+  return report.success ? null : errorInfo(report.error, 'Unable to report payment outcome')
+}
+
+async function reconcileCheckoutAttempt(attemptId, userId = 'demo_user') {
+  let attempt = db.getCheckoutAttempt(attemptId, userId)
+  if (!attempt) return { error: 'Checkout attempt not found.' }
+  if (attempt.status === 'paid' || attempt.status === 'payment_failed' || attempt.status === 'checkout_unknown' || attempt.status === 'payment_session_unknown') return checkoutPublicView(attempt)
+  if (!attempt.prava_session_id) return checkoutPublicView(attempt)
+
+  if (attempt.status === 'checkout_in_progress') {
+    const started = attempt.checkout_started_at ? Date.parse(attempt.checkout_started_at) : NaN
+    if (!Number.isNaN(started) && Date.now() - started > 90 * 1000) {
+      attempt = db.updateCheckoutAttempt(attemptId, {
+        status: 'checkout_unknown',
+        last_error_code: 'CHECKOUT_INTERRUPTED',
+        last_error_message: 'The merchant checkout was interrupted before a result was recorded. Do not retry until this attempt is reconciled.',
+      }, userId)
     }
-    const pr = await prava.getPaymentResult(args.session_id)
-    if (!pr.success) return JSON.stringify({ error: pr.error })
-    const status = pr.data.status
-    if (status === 'pending' || status === 'processing') {
-      return JSON.stringify({ status: 'awaiting_approval', message: 'User has not approved yet. Ask them to finish the passkey/OTP, then call prava_checkout again with approve=true.' })
-    }
-    if (status === 'failed' || status === 'expired') return JSON.stringify({ error: 'Session ' + status })
-    const txn = pr.data.transactions?.[0]?.line_items?.[0]
-    const token = txn?.token
-    const cryptogram = txn?.dynamic_cvv
-    if (!token || !cryptogram) return JSON.stringify({ error: 'No credentials ready (status ' + status + ')' })
+    return checkoutPublicView(attempt)
+  }
+
+  const payment = await prava.getPaymentResult(attempt.prava_session_id)
+  if (!payment.success) {
+    attempt = db.updateCheckoutAttempt(attemptId, quoteErrorPatch(payment.error), userId)
+    return checkoutPublicView(attempt)
+  }
+
+  const paymentStatus = payment.data.status
+  const txn = payment.data.transactions?.[0]?.line_items?.[0]
+  const token = txn?.token
+  const cryptogram = txn?.dynamic_cvv
+  const txnRefId = txn?.txn_ref_id || txn?.reference || txn?.id || null
+  if (token && cryptogram) {
+    db.updateCheckoutAttempt(attemptId, {
+      status: 'checkout_in_progress',
+      payment_txn_ref_id: txnRefId,
+      checkout_started_at: new Date().toISOString(),
+    }, userId)
     const credentials = { token, cryptogram }
     if (txn?.expiry_month) credentials.expiry_month = txn.expiry_month
     if (txn?.expiry_year) credentials.expiry_year = txn.expiry_year
-    const r = await wallet.shopCheckout(args.checkout_session_id, credentials)
-    if (r.success) {
-      return JSON.stringify({
+    const checkout = await wallet.shopCheckout(attempt.checkout_session_id, credentials)
+    if (checkout.success) {
+      const reportError = await reportCheckoutOutcome(attempt, txnRefId, 'APPROVED', checkout)
+      attempt = db.updateCheckoutAttempt(attemptId, {
         status: 'paid',
-        order_id: r.data.order_id,
-        amount: r.data.amount,
-        note: 'Merchant checkout completed via Prava Browser Harness.',
-      })
+        merchant_order_id: checkout.data.order_id || null,
+        final_amount: checkout.data.amount?.amount || checkout.data.amount || attempt.quote_data?.final_price?.amount || null,
+        completed_at: new Date().toISOString(),
+        ...(reportError ? quoteErrorPatch(reportError) : { last_error_code: null, last_error_message: null, last_http_status: null, last_response_id: null }),
+      }, userId)
+      return checkoutPublicView(attempt)
     }
-    return JSON.stringify({ error: r.error, data: r.data })
+
+    const failure = errorInfo(checkout.error, 'Merchant checkout failed')
+    const definitivelyFailed = checkout.data?.status === 'failed' || checkout.data?.status === 'declined' || failure.code === 'DECLINED'
+    const reportError = definitivelyFailed ? await reportCheckoutOutcome(attempt, txnRefId, 'DECLINED', checkout) : null
+    attempt = db.updateCheckoutAttempt(attemptId, {
+      status: definitivelyFailed ? 'payment_failed' : 'checkout_unknown',
+      ...(reportError ? quoteErrorPatch(reportError) : quoteErrorPatch(failure)),
+      completed_at: definitivelyFailed ? new Date().toISOString() : null,
+    }, userId)
+    return checkoutPublicView(attempt)
   }
 
-  // Stage 1: quote the live total, mint a payment session, return approval URL.
-  // Resolve the exact variant server-side when the model passes only a product_id.
-  let variantId = args.variant_id
-  let sellerDomain = args.seller_domain
-  let productTitle = args.product_title || 'Purchase'
-  if (!variantId || !sellerDomain) {
-    const cached = args.product_id ? db.getCachedProduct(args.product_id) : null
-    if (!cached) {
-      return JSON.stringify({
-        error: 'Cannot checkout: no variant_id/seller_domain and no cached product for ' + (args.product_id || '?'),
-        tip: 'Pass a REAL product_id from a search_products/get_product result (the server will resolve the variant), or call get_cached_product first and pass its exact variant_id + seller_domain. Do not invent ids.',
-      })
-    }
-    const variants = cached.snapshot.variants || []
-    const chosen = variants.find(v => v.id === args.variant_id) || variants.find(v => v.available !== false) || variants[0]
-    if (!chosen || !chosen.seller_domain) {
-      return JSON.stringify({ error: 'Cached product ' + args.product_id + ' has no orderable variant with a seller domain. Fetch fresh details with get_product.' })
-    }
-    variantId = chosen.id
-    sellerDomain = chosen.seller_domain
-    productTitle = cached.title || productTitle
+  if (paymentStatus === 'pending' || paymentStatus === 'processing') {
+    attempt = db.updateCheckoutAttempt(attemptId, { status: 'awaiting_approval' }, userId)
+    return checkoutPublicView(attempt)
   }
-  const addr = await wallet.listAddresses()
-  if (!addr.success) return JSON.stringify({ error: addr.error })
-  if (!addr.data.some(a => a.isDefault)) {
-    return JSON.stringify({ error: 'No default delivery address on the Prava account. Quote/checkout require one (add it in the Prava dashboard or via `prava shop address add`).' })
+  if (paymentStatus === 'failed' || paymentStatus === 'expired') {
+    attempt = db.updateCheckoutAttempt(attemptId, {
+      status: 'payment_failed',
+      last_error_code: String(paymentStatus).toUpperCase(),
+      last_error_message: 'Payment session ' + paymentStatus + ' before merchant checkout.',
+      completed_at: new Date().toISOString(),
+    }, userId)
+    return checkoutPublicView(attempt)
   }
-  const quote = await wallet.shopQuote(variantId, sellerDomain, { quantity: args.quantity || 1 })
-  if (!quote.success) return JSON.stringify({ error: quote.error })
-  const total = quote.data.final_price?.amount
-  const currency = quote.data.final_price?.currency || 'USD'
-  const sess = await prava.createSession({
-    totalAmount: total,
-    currency,
-    merchant: { name: sellerDomain, url: 'https://' + sellerDomain, country_code_iso2: 'US' },
-    product: [{ description: productTitle, unit_price: total, quantity: 1 }],
-  })
-  if (!sess.success) return JSON.stringify({ error: 'Session mint failed: ' + sess.error })
-  const approvalUrl = new URL(sess.data.iframe_url)
-  approvalUrl.searchParams.set('session_token', sess.data.session_token)
-  return JSON.stringify({
-    status: 'awaiting_approval',
-    session_id: sess.data.session_id,
-    approval_url: approvalUrl.toString(),
-    checkout_session_id: quote.data.checkout_session_id,
-    final_price: quote.data.final_price,
-    price_breakdown: quote.data.price_breakdown,
-    selected_shipping: quote.data.selected_shipping,
-    expires_at: sess.data.expires_at || quote.data.expires_at,
-    instructions: 'Give the user the approval_url to open and approve with their passkey/OTP. After they approve, call prava_checkout again with the SAME session_id, checkout_session_id, variant_id, and seller_domain plus approve=true to complete the purchase.',
-  })
+  attempt = db.updateCheckoutAttempt(attemptId, {
+    status: 'checkout_unknown',
+    last_error_code: 'UNEXPECTED_PAYMENT_STATE',
+    last_error_message: 'Payment session is ' + paymentStatus + ' without usable credentials. The attempt needs reconciliation before retrying.',
+  }, userId)
+  return checkoutPublicView(attempt)
 }
 
-// Complete a checkout after the user approved in the popup: poll the session for
-// credentials, then pay the quoted merchant checkout via the Browser Harness.
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify(data))
+}
+
+async function handleCheckoutAttemptHttp(req, res, attemptId, action) {
+  const userId = 'demo_user'
+  if (!action && req.method === 'GET') {
+    const attempt = db.getCheckoutAttempt(attemptId, userId)
+    return attempt ? sendJson(res, 200, checkoutPublicView(attempt)) : sendJson(res, 404, { error: 'Checkout attempt not found.' })
+  }
+  if (action === 'confirm' && req.method === 'POST') {
+    const result = await confirmCheckoutAttempt(attemptId, userId)
+    return sendJson(res, result.error && !result.status ? 409 : 200, result)
+  }
+  if (action === 'reconcile' && req.method === 'POST') {
+    const result = await reconcileCheckoutAttempt(attemptId, userId)
+    return sendJson(res, result.error && !result.status ? 404 : 200, result)
+  }
+  return sendJson(res, 405, { error: 'Method not allowed.' })
+}
+
 async function handlePravaComplete(req, res) {
   const body = await readBody(req)
-  if (!body.session_id || !body.checkout_session_id) {
-    res.writeHead(400, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: 'session_id and checkout_session_id required' }))
-    return
-  }
-  const pr = await prava.getPaymentResult(body.session_id)
-  if (!pr.success) {
-    res.writeHead(502, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: pr.error }))
-    return
-  }
-  const status = pr.data.status
-  if (status === 'pending' || status === 'processing') {
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ status: 'awaiting_approval', message: 'User has not approved yet.' }))
-    return
-  }
-  if (status === 'failed' || status === 'expired') {
-    res.writeHead(400, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: 'Session ' + status }))
-    return
-  }
-  const txn = pr.data.transactions?.[0]?.line_items?.[0]
-  const token = txn?.token
-  const cryptogram = txn?.dynamic_cvv
-  if (!token || !cryptogram) {
-    res.writeHead(502, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: 'No credentials ready (status ' + status + ')' }))
-    return
-  }
-  const credentials = { token, cryptogram }
-  if (txn?.expiry_month) credentials.expiry_month = txn.expiry_month
-  if (txn?.expiry_year) credentials.expiry_year = txn.expiry_year
-  const r = await wallet.shopCheckout(body.checkout_session_id, credentials)
-  if (r.success) {
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ status: 'paid', order_id: r.data.order_id, amount: r.data.amount, note: 'Merchant checkout completed via Prava Browser Harness.' }))
-    return
-  }
-  res.writeHead(502, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify({ error: r.error, data: r.data }))
+  if (!body.attempt_id) return sendJson(res, 400, { error: 'attempt_id required' })
+  const result = await reconcileCheckoutAttempt(body.attempt_id, 'demo_user')
+  return sendJson(res, result.error && !result.status ? 404 : 200, result)
 }
 
 async function callTool(name, args) {  const userId = args.user_id || 'demo_user'
@@ -929,6 +1162,19 @@ function handle(req, res) {
     return
   }
 
+  if (pathname === '/api/prava/checkout/attempts/active' && method === 'GET') {
+    sendJson(res, 200, { attempts: db.listActiveCheckoutAttempts('demo_user', 10).map(checkoutPublicView) })
+    return
+  }
+
+  const checkoutAttemptMatch = pathname.match(/^\/api\/prava\/checkout\/attempts\/([^/]+)(?:\/(confirm|reconcile))?$/)
+  if (checkoutAttemptMatch) {
+    handleCheckoutAttemptHttp(req, res, decodeURIComponent(checkoutAttemptMatch[1]), checkoutAttemptMatch[2] || null)
+    return
+  }
+
+  // Compatibility endpoint for an older page. New clients call the durable
+  // attempt reconciliation route above and never send session credentials.
   if (pathname === '/api/prava/checkout/complete' && method === 'POST') {
     handlePravaComplete(req, res)
     return

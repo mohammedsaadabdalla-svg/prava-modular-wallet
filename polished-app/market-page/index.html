@@ -29,6 +29,15 @@
   #send:hover { background: #164080; }
   #send:disabled { opacity: 0.5; cursor: not-allowed; }
   .clear-btn { background: none; border: 1px solid #2a2a4a; color: #8b949e; border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+  .checkout-card { align-self: flex-start; max-width: 560px; width: 100%; background: #10243f; border: 1px solid #2d6596; border-radius: 12px; padding: 16px; line-height: 1.45; }
+  .checkout-card h3 { font-size: 14px; color: #d7efff; margin-bottom: 8px; }
+  .checkout-card .checkout-detail { color: #c4d7e8; font-size: 13px; margin-top: 3px; }
+  .checkout-card .checkout-total { font-size: 18px; font-weight: 700; color: #fff; margin: 12px 0; }
+  .checkout-card .checkout-note { font-size: 12px; color: #8bbedf; margin: 8px 0; }
+  .checkout-card .checkout-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .checkout-card button, .checkout-card a { border-radius: 8px; border: 1px solid #4f99cc; background: #0f5f99; color: #eef9ff; padding: 9px 12px; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .checkout-card button:disabled { opacity: .55; cursor: wait; }
+  .checkout-card .checkout-warning { color: #ffc46b; font-size: 12px; margin-top: 8px; }
   #bottom-nav { display: flex; border-top: 1px solid #2a2a4a; background: #16213e; flex-shrink: 0; }
   #bottom-nav a { flex: 1; text-align: center; padding: 12px; font-size: 13px; font-weight: 600; text-decoration: none; color: #8b949e; }
   #bottom-nav a.active { color: #7ec8e3; background: #0f3460; }
@@ -142,7 +151,7 @@ async function send() {
           if (!streamEl) { streamEl = addMsg('assistant', '', true) }
           acc += data.content
           streamEl.textContent = acc
-        } else if (data.content) {
+        } else if (data.content && !streamEl) {
           addMsg('assistant', data.content)
         }
         chatArea.scrollTop = chatArea.scrollHeight

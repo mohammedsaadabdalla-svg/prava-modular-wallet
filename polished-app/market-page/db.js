@@ -85,6 +85,48 @@ CREATE TABLE IF NOT EXISTS ucp_products (
   snapshot   TEXT,
   fetched_at TEXT
 );
+
+-- A checkout is a long-running state machine, not an LLM turn.  Keep only
+-- non-sensitive references here: never write Prava session tokens, card
+-- credentials, or raw provider responses to SQLite.
+CREATE TABLE IF NOT EXISTS checkout_attempts (
+  attempt_id                  TEXT PRIMARY KEY,
+  user_id                     TEXT NOT NULL,
+  status                      TEXT NOT NULL,
+  product_id                  TEXT NOT NULL,
+  variant_id                  TEXT NOT NULL,
+  seller_domain               TEXT NOT NULL,
+  seller_name                 TEXT,
+  merchant_url                TEXT,
+  product_title               TEXT NOT NULL,
+  variant_title               TEXT,
+  variant_options             TEXT,
+  quantity                    INTEGER NOT NULL DEFAULT 1,
+  item_price                  TEXT,
+  currency                    TEXT DEFAULT 'USD',
+  quote_data                  TEXT,
+  checkout_session_id         TEXT,
+  quote_expires_at            TEXT,
+  quote_attempts              INTEGER NOT NULL DEFAULT 0,
+  prava_session_id            TEXT,
+  payment_session_expires_at  TEXT,
+  payment_txn_ref_id          TEXT,
+  merchant_order_id           TEXT,
+  final_amount                TEXT,
+  last_error_code             TEXT,
+  last_error_message          TEXT,
+  last_http_status            INTEGER,
+  last_response_id            TEXT,
+  checkout_started_at         TEXT,
+  completed_at                TEXT,
+  created_at                  TEXT NOT NULL,
+  updated_at                  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS checkout_attempts_user_status_idx
+  ON checkout_attempts (user_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS checkout_attempts_variant_idx
+  ON checkout_attempts (user_id, variant_id, seller_domain, updated_at DESC);
 `)
 
 const PROFILE = db.prepare('SELECT * FROM internal_passive_profile WHERE user_id = ?')
@@ -237,6 +279,112 @@ function listCachedProducts() {
   }).filter(Boolean)
 }
 
+// ── Durable checkout attempts ──
+const INSERT_CHECKOUT = db.prepare(`
+  INSERT INTO checkout_attempts (
+    attempt_id, user_id, status, product_id, variant_id, seller_domain,
+    seller_name, merchant_url, product_title, variant_title, variant_options,
+    quantity, item_price, currency, quote_data, checkout_session_id,
+    quote_expires_at, quote_attempts, prava_session_id, payment_session_expires_at,
+    payment_txn_ref_id, merchant_order_id, final_amount, last_error_code,
+    last_error_message, last_http_status, last_response_id, checkout_started_at,
+    completed_at, created_at, updated_at
+  ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+`)
+const GET_CHECKOUT = db.prepare('SELECT * FROM checkout_attempts WHERE attempt_id = ? AND user_id = ?')
+const LIST_ACTIVE_CHECKOUTS = db.prepare(`
+  SELECT * FROM checkout_attempts
+  WHERE user_id = ?
+    AND status NOT IN ('paid', 'payment_failed', 'quote_failed', 'quote_expired', 'cancelled')
+  ORDER BY updated_at DESC
+  LIMIT ?
+`)
+const FIND_REUSABLE_CHECKOUT = db.prepare(`
+  SELECT * FROM checkout_attempts
+  WHERE user_id = ? AND variant_id = ? AND seller_domain = ?
+    AND status IN ('quoting', 'awaiting_confirmation', 'creating_payment_session', 'awaiting_approval')
+  ORDER BY updated_at DESC
+  LIMIT 1
+`)
+
+const CHECKOUT_COLUMNS = new Set([
+  'status', 'seller_name', 'merchant_url', 'product_title', 'variant_title',
+  'variant_options', 'quantity', 'item_price', 'currency', 'quote_data',
+  'checkout_session_id', 'quote_expires_at', 'quote_attempts', 'prava_session_id',
+  'payment_session_expires_at', 'payment_txn_ref_id', 'merchant_order_id',
+  'final_amount', 'last_error_code', 'last_error_message', 'last_http_status',
+  'last_response_id', 'checkout_started_at', 'completed_at',
+])
+
+function hydrateCheckout(row) {
+  if (!row) return null
+  const out = { ...row }
+  for (const key of ['variant_options', 'quote_data']) {
+    try { if (out[key]) out[key] = JSON.parse(out[key]) } catch { out[key] = null }
+  }
+  return out
+}
+
+function createCheckoutAttempt(attempt) {
+  const now = new Date().toISOString()
+  INSERT_CHECKOUT.run(
+    attempt.attempt_id, attempt.user_id, attempt.status || 'quoting', attempt.product_id,
+    attempt.variant_id, attempt.seller_domain, attempt.seller_name || null,
+    attempt.merchant_url || null, attempt.product_title, attempt.variant_title || null,
+    attempt.variant_options ? JSON.stringify(attempt.variant_options) : null,
+    attempt.quantity || 1, attempt.item_price || null, attempt.currency || 'USD',
+    attempt.quote_data ? JSON.stringify(attempt.quote_data) : null,
+    attempt.checkout_session_id || null, attempt.quote_expires_at || null,
+    attempt.quote_attempts || 0, attempt.prava_session_id || null,
+    attempt.payment_session_expires_at || null, attempt.payment_txn_ref_id || null,
+    attempt.merchant_order_id || null, attempt.final_amount || null,
+    attempt.last_error_code || null, attempt.last_error_message || null,
+    attempt.last_http_status || null, attempt.last_response_id || null,
+    attempt.checkout_started_at || null, attempt.completed_at || null, now, now,
+  )
+  return getCheckoutAttempt(attempt.attempt_id, attempt.user_id)
+}
+
+function getCheckoutAttempt(attemptId, userId = 'demo_user') {
+  return hydrateCheckout(GET_CHECKOUT.get(attemptId, userId))
+}
+
+function updateCheckoutAttempt(attemptId, patch, userId = 'demo_user') {
+  const entries = Object.entries(patch).filter(([key]) => CHECKOUT_COLUMNS.has(key))
+  if (!entries.length) return getCheckoutAttempt(attemptId, userId)
+  const fields = []
+  const values = []
+  for (const [key, value] of entries) {
+    fields.push(`${key} = ?`)
+    values.push(['variant_options', 'quote_data'].includes(key) && value !== null && typeof value === 'object'
+      ? JSON.stringify(value)
+      : value)
+  }
+  fields.push('updated_at = ?')
+  values.push(new Date().toISOString(), attemptId, userId)
+  db.prepare(`UPDATE checkout_attempts SET ${fields.join(', ')} WHERE attempt_id = ? AND user_id = ?`).run(...values)
+  return getCheckoutAttempt(attemptId, userId)
+}
+
+function listActiveCheckoutAttempts(userId = 'demo_user', limit = 10) {
+  return LIST_ACTIVE_CHECKOUTS.all(userId, limit).map(hydrateCheckout)
+}
+
+function findReusableCheckoutAttempt(userId, variantId, sellerDomain) {
+  return hydrateCheckout(FIND_REUSABLE_CHECKOUT.get(userId, variantId, sellerDomain))
+}
+
+function findCachedVariant(productId, variantId, sellerDomain) {
+  const candidates = productId ? [getCachedProduct(productId)] : listCachedProducts()
+  for (const product of candidates) {
+    if (!product?.snapshot) continue
+    const variant = (product.snapshot.variants || []).find(v =>
+      v.id === variantId && v.seller_domain === sellerDomain)
+    if (variant) return { product, variant }
+  }
+  return null
+}
+
 // ── No seeded sources. The agent must DISCOVER authoritative sources
 //    via search_web + webfetch and register them with add_data_source. ──
 
@@ -255,4 +403,10 @@ export default {
   cacheProduct,
   getCachedProduct,
   listCachedProducts,
+  createCheckoutAttempt,
+  getCheckoutAttempt,
+  updateCheckoutAttempt,
+  listActiveCheckoutAttempts,
+  findReusableCheckoutAttempt,
+  findCachedVariant,
 }
