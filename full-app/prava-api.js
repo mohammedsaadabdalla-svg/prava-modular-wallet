@@ -190,13 +190,16 @@ export async function chargeMandate(mandateId, amount, reference) {
 }
 
 export async function reportCharge(mandateId, txnId, status, amount, { txnType = 'PURCHASE', authorizationCode = 'SANDBOX_OK', responseCode = '00' } = {}) {
-  const r = await apiReq('POST', `/v1/mandates/${mandateId}/charges/${txnId}/report`, {
+  const body = {
     txn_status: status || 'APPROVED',
     txn_type: txnType,
     authorization_code: authorizationCode,
     response_code: responseCode,
-    amount_paid: amount || cfg.mandateAmount,
-  })
+  }
+  // Only send amount_paid when the actual charged amount is known — never
+  // silently substitute the config default (mis-settles charges).
+  if (amount !== undefined && amount !== null) body.amount_paid = amount
+  const r = await apiReq('POST', `/v1/mandates/${mandateId}/charges/${txnId}/report`, body)
   if (r.status !== 200) return { success: false, error: r.body?.error?.message || 'Failed to report charge' }
   return { success: true, data: r.body }
 }

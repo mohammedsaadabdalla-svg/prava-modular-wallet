@@ -185,6 +185,23 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'report_mandate_charge',
+      description: "Report the settlement outcome of a mandate charge (from start_purchase_approval with mandate_id). Pass the transactionId and the EXACT amount that was charged — do not omit it, as it settles the mandate balance.",
+      parameters: {
+        type: 'object',
+        properties: {
+          mandate_id: { type: 'string', description: 'The mandate id' },
+          transaction_id: { type: 'string', description: 'The transactionId returned by the mandate charge' },
+          txn_status: { type: 'string', enum: ['APPROVED', 'DECLINED'], default: 'APPROVED' },
+          amount: { type: 'string', description: 'The EXACT amount charged (required — settles the mandate balance)' },
+        },
+        required: ['mandate_id', 'transaction_id', 'amount'],
+      },
+    },
+  },
 ]
 
 // ─────────────────────────────────────────────────────────────
@@ -268,11 +285,13 @@ async function handleStartPurchase(args) {
       mode: 'mandate_charge',
       mandateId: r.data.mandateId,
       transactionId: r.data.transactionId,
+      orderId: r.data.orderId || null,
       status: r.data.status,
+      amount: args.amount || null,
       credentials: r.data.credentials || null,
       reference: ref,
       deduplicated: !!r.data.deduplicated,
-      note: 'Report settlement via /api/mandate/:id/charges/:txn/report after checkout.',
+      note: 'Report settlement via report_mandate_charge (pass the charged amount) after checkout.',
     })
   }
   const r = await prava.createSession({
@@ -345,6 +364,12 @@ async function callTool(name, args) {
         txnStatus: args.txn_status || 'APPROVED',
         amountPaid: args.amount_paid || null,
       })
+      if (!r.success) return JSON.stringify({ error: r.error })
+      return JSON.stringify(r.data)
+    }
+    case 'report_mandate_charge': {
+      if (!args.mandate_id || !args.transaction_id || !args.amount) return JSON.stringify({ error: 'mandate_id, transaction_id, and amount required' })
+      const r = await prava.reportCharge(args.mandate_id, args.transaction_id, args.txn_status || 'APPROVED', args.amount)
       if (!r.success) return JSON.stringify({ error: r.error })
       return JSON.stringify(r.data)
     }
