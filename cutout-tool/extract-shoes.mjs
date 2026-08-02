@@ -3,7 +3,11 @@ import path from 'node:path'
 import https from 'node:https'
 import crypto from 'node:crypto'
 
-const API_KEY = process.env.OPENAI_API_KEY || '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'
+const API_KEY = process.env.OPENAI_API_KEY
+if (!API_KEY) {
+  console.error('OPENAI_API_KEY is not set. Export it before running this script.')
+  process.exit(1)
+}
 const MODEL = process.env.IMAGE_MODEL || 'gpt-image-1-mini'
 const DATA_DIR = path.resolve(import.meta.dirname, '../data')
 const IMG_DIR = path.join(DATA_DIR, 'resized')

@@ -10,6 +10,6 @@ export default {
     country: 'US',
   },
   walletApiUrl: process.env.PRAVA_WALLET_API_URL || 'https://pay-api.prava.space',
-  agentStatePath: process.env.PRAVA_STATE_DIR || (process.env.HOME || '/root') + '/.prava/agent.json',
+  agentStatePath: process.env.PRAVA_STATE_DIR || (process.env.HOME || process.env.USERPROFILE || '/root') + '/.prava/agent.json',
   port: Number(process.env.DASHBOARD_PORT || 3500),
 }
