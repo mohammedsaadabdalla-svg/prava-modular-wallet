@@ -84,6 +84,7 @@ function serveAsset(pathname, res) {
 function serveMarketApi(req, res, pathname) {
   if ((pathname === '/api/chat' && req.method === 'POST') ||
       (pathname === '/api/models' && req.method === 'GET') ||
+      (pathname === '/api/providers' && req.method === 'GET') ||
       (pathname === '/api/prava/checkout/complete' && req.method === 'POST') ||
       (pathname === '/api/prava/checkout/attempts/active' && req.method === 'GET') ||
       /^\/api\/prava\/checkout\/attempts\/[^/]+(?:\/(confirm|reconcile))?$/.test(pathname)) {

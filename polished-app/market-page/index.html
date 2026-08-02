@@ -119,11 +119,48 @@ button,input,textarea,select{font:inherit;color:inherit}
 .btn:disabled:hover{background:var(--accent);border-color:var(--accent)}
 .btn svg{flex:none}
 
-/* Model line: a quiet fact, not a stack of clipped badges. */
-.meta{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-3);min-width:0}
+/* Model line: a quiet fact that is also the way to change it. */
+.meta{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-3);min-width:0;
+  background:transparent;border:1px solid transparent;border-radius:var(--r-1);padding:5px 9px;cursor:pointer;
+  transition:background-color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.meta:hover{background:var(--surface-2);border-color:var(--line);color:var(--text-2)}
 .meta .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
 .meta code{font-family:var(--f-num);font-size:12.5px;color:var(--text-2);font-weight:500;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Model picker. <dialog> so the app bar can never clip it. */
+dialog.picker{border:none;padding:0;background:transparent;position:fixed;inset:0;margin:auto;
+  width:min(460px,calc(100vw - 32px));height:fit-content;max-height:calc(100vh - 48px)}
+dialog.picker::backdrop{background:rgba(10,11,14,.5)}
+.picker-box{background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-3);
+  box-shadow:0 24px 60px -20px rgba(0,0,0,.45);overflow:hidden}
+.picker-h{padding:14px 18px;border-bottom:1px solid var(--line)}
+.picker-h h2{font-size:15px;font-weight:700}
+.picker-h p{font-size:12.5px;color:var(--text-3);margin-top:2px}
+.picker-body{max-height:min(60vh,440px);overflow-y:auto;padding:8px}
+.prov{padding:8px 10px}
+.prov + .prov{border-top:1px solid var(--line)}
+.prov-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;padding:4px 0}
+.prov-h .tag{margin-left:auto;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  padding:2px 7px;border-radius:5px;background:var(--surface-2);color:var(--text-3)}
+.prov-h .tag.on{background:var(--ok-soft);color:var(--ok)}
+.prov-note{font-size:12px;color:var(--text-3);padding:2px 0 4px}
+.prov-note code{font-family:var(--f-num);color:var(--text-2)}
+.mlist{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.mopt{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:transparent;border:none;
+  border-radius:var(--r-1);padding:8px 10px;cursor:pointer;font-size:13.5px;color:var(--text)}
+.mopt:hover{background:var(--surface-2)}
+.mopt[aria-checked="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.mopt .tick{width:14px;flex:none;opacity:0}
+.mopt[aria-checked="true"] .tick{opacity:1}
+.mopt:disabled{opacity:.45;cursor:not-allowed}
+.picker-f{padding:12px 18px;border-top:1px solid var(--line);background:var(--surface-2);
+  display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.picker-f .f{flex:1;min-width:180px}
+.picker-f label{display:block;font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:4px}
+.picker-f input{width:100%;padding:8px 10px;background:var(--bg);border:1px solid var(--line-strong);
+  border-radius:var(--r-1);font-size:13.5px;color:var(--text)}
+.picker-f input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 
 /* ── Thread ────────────────────────────────────────────────────── */
 .thread{flex:1;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth}
@@ -336,10 +373,11 @@ button,input,textarea,select{font:inherit;color:inherit}
 
   <span class="spacer"></span>
 
-  <p class="meta" id="meta">
+  <button class="meta" id="model-btn" type="button" aria-haspopup="dialog" title="Change model">
     <span class="dot" aria-hidden="true"></span>
     <code id="meta-model">Connecting…</code>
-  </p>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
 
   <button class="iconbtn" id="theme" type="button" aria-label="Switch to dark theme">
     <svg class="ico-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M4.2 12H2M22 12h-2.2M6.3 6.3 4.8 4.8M19.2 19.2l-1.5-1.5M17.7 6.3l1.5-1.5M4.8 19.2l1.5-1.5"/></svg>
@@ -372,6 +410,23 @@ button,input,textarea,select{font:inherit;color:inherit}
     <p class="legal">The agent can research and quote. It can never authorize a payment on its own.</p>
   </form>
 </div>
+
+<dialog class="picker" id="picker" aria-labelledby="picker-title">
+  <div class="picker-box">
+    <div class="picker-h">
+      <h2 id="picker-title">Model</h2>
+      <p>Keys live in the server environment, never in this page.</p>
+    </div>
+    <div class="picker-body" id="picker-body"></div>
+    <form class="picker-f" id="picker-custom" method="dialog">
+      <div class="f">
+        <label for="picker-model">Other model id</label>
+        <input id="picker-model" placeholder="e.g. gpt-4o-mini" autocomplete="off">
+      </div>
+      <button class="btn btn--primary" type="submit">Use it</button>
+    </form>
+  </div>
+</dialog>
 
 <nav class="tabbar" aria-label="Sections">
   <a href="/home">
@@ -833,11 +888,88 @@ function buildLevels(levels) {
 }
 buildLevels(FALLBACK_LEVELS)
 
+/* ── Model / provider selection ────────────────────────────────── */
+let PROVIDERS = []
+let provider = null
+let model = null
+
+function paintModelBtn() {
+  const p = PROVIDERS.find(x => x.id === provider)
+  $('meta-model').textContent = model ? `${model}${p ? ' · ' + p.label : ''}` : 'Ready'
+  $('model-btn').title = p && !p.ready ? `Set ${p.keyEnv} to use ${p.label}` : 'Change model'
+}
+function setModel(pid, mid, remember) {
+  provider = pid; model = mid
+  if (remember !== false) {
+    try { localStorage.setItem('modular-llm', JSON.stringify({ provider, model })) } catch { /* blocked */ }
+  }
+  paintModelBtn()
+}
+function paintPicker() {
+  const host = $('picker-body')
+  host.innerHTML = ''
+  PROVIDERS.forEach(p => {
+    const box = document.createElement('div')
+    box.className = 'prov'
+    const h = document.createElement('p')
+    h.className = 'prov-h'
+    h.innerHTML = `<span>${escapeHtml(p.label)}</span><span class="tag${p.ready ? ' on' : ''}">${p.ready ? 'Ready' : 'No key'}</span>`
+    box.appendChild(h)
+
+    if (!p.ready) {
+      const note = document.createElement('p')
+      note.className = 'prov-note'
+      note.innerHTML = `Set <code>${escapeHtml(p.keyEnv)}</code> in the server environment, then restart.`
+      box.appendChild(note)
+    } else if (!p.models.length) {
+      const note = document.createElement('p')
+      note.className = 'prov-note'
+      note.innerHTML = `No preset models. Type an id below to use one.`
+      box.appendChild(note)
+    }
+
+    if (p.ready && p.models.length) {
+      const list = document.createElement('div')
+      list.className = 'mlist'
+      list.setAttribute('role', 'radiogroup')
+      list.setAttribute('aria-label', p.label + ' models')
+      p.models.forEach(m => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'mopt'
+        b.setAttribute('role', 'radio')
+        b.setAttribute('aria-checked', String(p.id === provider && m === model))
+        b.innerHTML = `<svg class="tick" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span></span>`
+        b.querySelector('span').textContent = m
+        b.addEventListener('click', () => { setModel(p.id, m); paintPicker(); $('picker').close() })
+        list.appendChild(b)
+      })
+      box.appendChild(list)
+    }
+    host.appendChild(box)
+  })
+}
+$('model-btn').addEventListener('click', () => { paintPicker(); $('picker').showModal() })
+$('picker').addEventListener('click', (e) => { if (e.target === $('picker')) $('picker').close() })
+$('picker-custom').addEventListener('submit', () => {
+  const v = $('picker-model').value.trim()
+  if (!v) return
+  // Attach a typed id to whichever ready provider is selected.
+  const p = PROVIDERS.find(x => x.id === provider && x.ready) || PROVIDERS.find(x => x.ready)
+  if (p) setModel(p.id, v)
+  $('picker-model').value = ''
+})
+
 fetch('/api/models').then(r => r.json()).then(d => {
   if (d.thinking_levels && Object.keys(d.thinking_levels).length) buildLevels(d.thinking_levels)
-  const bits = [d.model, d.provider].filter(Boolean).join(' · ')
-  $('meta-model').textContent = bits || 'Ready'
-  $('meta').title = (d.tools ? d.tools.length + ' tools · ' : '') + (d.db || '')
+  PROVIDERS = Array.isArray(d.providers) ? d.providers : []
+  let saved = null
+  try { saved = JSON.parse(localStorage.getItem('modular-llm') || 'null') } catch { /* blocked */ }
+  // Only restore a saved pick if that provider still has a key.
+  const ok = saved && PROVIDERS.some(p => p.id === saved.provider && p.ready)
+  if (ok) setModel(saved.provider, saved.model, false)
+  else setModel(d.default_provider || 'opencode', d.model || null, false)
+  $('model-btn').setAttribute('aria-label', 'Change model, currently ' + (model || 'default'))
 }).catch(() => { $('meta-model').textContent = 'Ready' })
 
 /* ── Composer ──────────────────────────────────────────────────── */
@@ -919,7 +1051,10 @@ async function submit(overrideText) {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, history, session_id: sessionId, thinking_level: level }),
+      body: JSON.stringify({
+        message: text, history, session_id: sessionId, thinking_level: level,
+        provider, model,
+      }),
     })
     const reader = res.body.getReader()
     const decoder = new TextDecoder()

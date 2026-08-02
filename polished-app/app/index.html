@@ -314,7 +314,8 @@ details.adv .fgrid{margin-top:12px}
 .search input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 
 /* ── Command palette. <dialog> so no scroll container can clip it. ─ */
-dialog.cmdk{border:none;padding:0;background:transparent;max-width:min(560px,calc(100vw - 32px));width:100%}
+dialog.cmdk{border:none;padding:0;background:transparent;position:fixed;inset:0;margin:auto;
+  width:min(560px,calc(100vw - 32px));height:fit-content;max-height:calc(100vh - 48px)}
 dialog.cmdk::backdrop{background:rgba(10,11,14,.5)}
 .cmdk-box{background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-3);
   box-shadow:var(--shadow-3);overflow:hidden}

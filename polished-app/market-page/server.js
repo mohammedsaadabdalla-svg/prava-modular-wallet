@@ -15,9 +15,97 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const HTML_PATH = path.resolve(__dirname, 'index.html')
 const SKILL_PATH = path.resolve(__dirname, 'skill.md')
 
-const API_KEY = process.env.OPencode_API_KEY || 'sk-ALRrqf4CrbcVEqkBjmAodRNh0eI8NNAysZIXt6w91Zca2jwMEJgqcZ95tIpw3nst'
-const API_URL = process.env.OPencode_API_URL || 'https://opencode.ai/zen/go/v1/chat/completions'
-const MODEL = process.env.AGENT_MODEL || 'deepseek-v4-flash'
+// ─────────────────────────────────────────────────────────────
+// PROVIDERS
+// Every provider below speaks the OpenAI /chat/completions dialect, so one
+// client serves all of them. A provider is only offered to the UI when its
+// key is present in the environment — keys are never accepted from the
+// browser, so nobody's credentials end up in localStorage or in a page.
+// ─────────────────────────────────────────────────────────────
+
+const csv = (v) => String(v || '').split(',').map(s => s.trim()).filter(Boolean)
+
+const PROVIDERS = {
+  opencode: {
+    label: 'OpenCode Go',
+    url: process.env.OPENCODE_API_URL || process.env.OPencode_API_URL || 'https://opencode.ai/zen/go/v1/chat/completions',
+    key: process.env.OPENCODE_API_KEY || process.env.OPencode_API_KEY || 'sk-ALRrqf4CrbcVEqkBjmAodRNh0eI8NNAysZIXt6w91Zca2jwMEJgqcZ95tIpw3nst',
+    keyEnv: 'OPENCODE_API_KEY',
+    models: csv(process.env.OPENCODE_MODELS).length ? csv(process.env.OPENCODE_MODELS) : ['deepseek-v4-flash'],
+    // OpenCode accepts a thinking switch; OpenAI 400s on unknown parameters.
+    extra: { thinking: { type: 'disabled' } },
+  },
+  openai: {
+    label: 'OpenAI',
+    url: process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions',
+    key: process.env.OPENAI_API_KEY,
+    keyEnv: 'OPENAI_API_KEY',
+    models: csv(process.env.OPENAI_MODELS).length ? csv(process.env.OPENAI_MODELS) : ['gpt-4o', 'gpt-4o-mini'],
+    extra: {},
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    url: process.env.OPENROUTER_API_URL || 'https://openrouter.ai/api/v1/chat/completions',
+    key: process.env.OPENROUTER_API_KEY,
+    keyEnv: 'OPENROUTER_API_KEY',
+    models: csv(process.env.OPENROUTER_MODELS),
+    extra: {},
+  },
+  groq: {
+    label: 'Groq',
+    url: process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions',
+    key: process.env.GROQ_API_KEY,
+    keyEnv: 'GROQ_API_KEY',
+    models: csv(process.env.GROQ_MODELS),
+    extra: {},
+  },
+  custom: {
+    label: process.env.CUSTOM_API_LABEL || 'Custom endpoint',
+    url: process.env.CUSTOM_API_URL,
+    key: process.env.CUSTOM_API_KEY,
+    keyEnv: 'CUSTOM_API_KEY',
+    models: csv(process.env.CUSTOM_MODELS),
+    extra: {},
+  },
+}
+
+const DEFAULT_PROVIDER = process.env.AGENT_PROVIDER || 'opencode'
+const MODEL = process.env.AGENT_MODEL || PROVIDERS[DEFAULT_PROVIDER]?.models?.[0] || 'deepseek-v4-flash'
+
+const providerReady = (p) => !!(p && p.key && p.url)
+// A model id the user typed. Keep it to characters real ids actually use.
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99}$/
+
+function listProviders() {
+  return Object.entries(PROVIDERS).map(([id, p]) => ({
+    id,
+    label: p.label,
+    ready: providerReady(p),
+    keyEnv: p.keyEnv,
+    models: p.models,
+    isDefault: id === DEFAULT_PROVIDER,
+  }))
+}
+
+// Resolve what to call. An explicit choice is never silently substituted —
+// being quietly answered by a different model than the one you picked is worse
+// than an error, so only an absent choice falls back to the default.
+function resolveLlm(providerId, model) {
+  if (providerId) {
+    const asked = PROVIDERS[providerId]
+    if (!asked) return { error: `Unknown provider "${providerId}".` }
+    if (!providerReady(asked)) {
+      return { error: `${asked.label} has no API key configured. Set ${asked.keyEnv} in the server environment and restart.` }
+    }
+  }
+  const id = providerId || DEFAULT_PROVIDER
+  const p = PROVIDERS[id]
+  if (!providerReady(p)) return { error: `No API key configured for ${p ? p.label : id}. Set ${p ? p.keyEnv : 'its key'} and restart.` }
+  const wanted = typeof model === 'string' ? model.trim() : ''
+  const chosen = wanted && MODEL_RE.test(wanted) ? wanted : (id === DEFAULT_PROVIDER ? MODEL : p.models[0])
+  if (!chosen) return { error: `No model set for ${p.label}. Pick one or set ${id.toUpperCase()}_MODELS.` }
+  return { providerId: id, label: p.label, url: p.url, key: p.key, model: chosen, extra: p.extra || {} }
+}
 
 // ─────────────────────────────────────────────────────────────
 // TOOL DEFINITIONS (OpenAI function-calling convention)
@@ -1202,30 +1290,31 @@ function sse(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-function callModel(messages, res) {
+function callModel(messages, res, llm) {
   const body = {
-    model: MODEL,
+    model: llm.model,
     messages,
     max_tokens: 8192,
     stream: true,
-    thinking: { type: 'disabled' },
     tools: TOOLS,
+    ...llm.extra,
   }
 
-  const url = new URL(API_URL)
+  const url = new URL(llm.url)
+  const transport = url.protocol === 'http:' ? http : https
   const options = {
     method: 'POST',
     hostname: url.hostname,
     port: url.port,
-    path: url.pathname,
+    path: url.pathname + url.search,
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + API_KEY,
+      'Authorization': 'Bearer ' + llm.key,
     },
   }
 
   return new Promise((resolve) => {
-    const req = https.request(options, (incoming) => {
+    const req = transport.request(options, (incoming) => {
       let buffer = ''
       let fullText = ''
       const toolCallBuffer = {}
@@ -1297,7 +1386,7 @@ function callModel(messages, res) {
           }))
           messages.push({ role: 'assistant', content: fullText || null, tool_calls: assistantToolCalls })
           messages.push(...toolResults)
-          await callModel(messages, res)
+          await callModel(messages, res, llm)
         } else if (fullText) {
           sse(res, 'agent.message', { id: generateId(), type: 'assistant', content: fullText, streaming: false })
         }
@@ -1337,6 +1426,7 @@ async function handleChat(req, res) {
   const sessionId = body.session_id || 'session_' + randomUUID().slice(0, 8)
   const level = body.thinking_level || 'medium-cautious'
   const levelDef = THINKING_LEVELS[level] || THINKING_LEVELS['medium-cautious']
+  const llm = resolveLlm(body.provider, body.model)
 
   if (!userMessage) {
     res.writeHead(400)
@@ -1362,8 +1452,15 @@ async function handleChat(req, res) {
     { role: 'user', content: userMessage },
   ]
 
+  if (llm.error) {
+    sse(res, 'agent.error', { id: generateId(), message: llm.error })
+    sse(res, 'agent.state', { id: generateId(), state: 'done', message: 'Complete' })
+    res.end()
+    return
+  }
+
   sse(res, 'agent.state', { id: generateId(), state: 'loading', message: 'Investigating (' + levelDef.label + ')...' })
-  await callModel(messages, res)
+  await callModel(messages, res, llm)
   sse(res, 'agent.state', { id: generateId(), state: 'done', message: 'Complete' })
   res.end()
 }
@@ -1391,16 +1488,25 @@ function handle(req, res) {
   }
 
   if (pathname === '/api/models' && method === 'GET') {
+    const def = PROVIDERS[DEFAULT_PROVIDER]
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({
       model: MODEL,
-      provider: 'OpenCode Go',
+      provider: def ? def.label : DEFAULT_PROVIDER,
+      default_provider: DEFAULT_PROVIDER,
+      // Only providers with a key configured are offered. Keys stay server-side.
+      providers: listProviders(),
       tools: TOOLS.map(t => t.function.name),
       db: 'sqlite (internal_passive_profile, external_passive_sources, decisions, session_notes)',
       thinking_levels: Object.fromEntries(
         Object.entries(THINKING_LEVELS).map(([k, v]) => [k, { label: v.label, config: v.config }])
       ),
     }))
+    return
+  }
+
+  if (pathname === '/api/providers' && method === 'GET') {
+    sendJson(res, 200, { default_provider: DEFAULT_PROVIDER, default_model: MODEL, providers: listProviders() })
     return
   }
 
