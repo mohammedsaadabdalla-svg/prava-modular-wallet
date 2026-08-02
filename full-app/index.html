@@ -189,6 +189,7 @@ a{color:#0071e3}
       <button class="btn btn-s" id="mandate-new">+ Create Mandate</button>
     </div>
     <div id="mandate-status" class="st b"></div>
+    <div id="mandate-session-expiry" class="st y h mb mt"></div>
   </div>
   <div class="box">
     <h3>View Mandates</h3>
@@ -213,8 +214,10 @@ a{color:#0071e3}
     <button class="btn btn-p" id="buy-start">Create Payment Session</button>
     <div id="buy-status" class="st b"></div>
     <div id="buy-approve" class="h mt">
+      <div id="buy-expiry" class="st y h mb"></div>
       <button class="btn btn-s" id="buy-open">Open Approval Page</button>
       <button class="btn btn-o btn-sm" id="buy-poll">Check Payment Status</button>
+      <button class="btn btn-d btn-sm" id="buy-revoke">Revoke Session</button>
     </div>
     <div id="buy-result" class="mono mt"></div>
   </div>
@@ -372,6 +375,7 @@ $('mandate-new').addEventListener('click',async()=>{
     if(!d.session_id) throw new Error(d.error||'Failed')
     window.open(makeUrl(d),'pravaSetup','width=500,height=750,scrollbars=yes,resizable=yes')
     status($('mandate-status'),'g','Session created: '+d.session_id+' — approve with passkey. OTP: 456789 if asked.')
+    if(d.expires_at) startCountdown('mandate-session-expiry',d.expires_at)
     setTimeout(loadMandates,12000)
   }catch(e){status($('mandate-status'),'r','Error: '+e.message)}
 })
@@ -386,6 +390,34 @@ async function doCharge(m){
 }
 
 // ── Approve a Buy ──
+let buySession=null, buyExpiryTimer=null
+let mSessionExpiryTimer=null
+function clearBuyTimer(){if(buyExpiryTimer){clearInterval(buyExpiryTimer);buyExpiryTimer=null}}
+function startCountdown(elId,expiresAt,onExpire){
+  const el=$(elId);if(!el)return
+  if(elId==='buy-expiry')clearBuyTimer()
+  else if(elId==='mandate-session-expiry'&&mSessionExpiryTimer){clearInterval(mSessionExpiryTimer);mSessionExpiryTimer=null}
+  el.classList.remove('h');el.className='st y mb mt'
+  const tick=()=>{
+    const ms=Math.max(0,new Date(expiresAt)-Date.now())
+    const m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000)
+    el.textContent='⏳ Session expires in '+m+':'+String(s).padStart(2,'0')+' — approve before it lapses.'
+    if(ms<=0){
+      clearInterval(elId==='buy-expiry'?buyExpiryTimer:mSessionExpiryTimer)
+      el.className='st r mb mt';el.textContent='⏰ Session expired. Create a new session to retry.'
+      if(onExpire)onExpire()
+    }
+  }
+  tick()
+  const t=setInterval(tick,1000)
+  if(elId==='buy-expiry')buyExpiryTimer=t
+  else if(elId==='mandate-session-expiry')mSessionExpiryTimer=t
+}
+function markBuyExpired(){
+  clearBuyTimer();const el=$('buy-expiry');el.classList.remove('h');el.className='st r mb'
+  el.textContent='⏰ Session expired. Create a new session to retry.'
+  $('buy-open').disabled=true;$('buy-poll').disabled=true
+}
 $('buy-start').addEventListener('click',async()=>{
   const amount=$('buy-amount').value.trim();if(!amount)return
   status($('buy-status'),'b','Creating payment session...')
@@ -396,15 +428,28 @@ $('buy-start').addEventListener('click',async()=>{
     buySession=d
     status($('buy-status'),'g','Session created: '+d.session_id)
     s('buy-approve');$('buy-result').textContent=JSON.stringify(d,null,2)
+    $('buy-open').disabled=false;$('buy-poll').disabled=false
+    if(d.expires_at) startCountdown('buy-expiry',d.expires_at,markBuyExpired);else markBuyExpired()
   }catch(e){status($('buy-status'),'r','Error: '+e.message)}
 })
-$('buy-open').addEventListener('click',()=>{if(buySession)window.open(makeUrl(buySession),'pravaBuy','width=500,height=750,scrollbars=yes,resizable=yes')})
+$('buy-open').addEventListener('click',()=>{if(buySession&&!$('buy-open').disabled)window.open(makeUrl(buySession),'pravaBuy','width=500,height=750,scrollbars=yes,resizable=yes')})
 $('buy-poll').addEventListener('click',async()=>{
   if(!buySession)return
   try{
     const r=await fetch(A+'/api/session/'+buySession.session_id+'/result');const d=await r.json()
     $('buy-result').textContent=JSON.stringify(d,null,2)
-    status($('buy-status'),(d.status==='completed'?'g':'y'),'Status: '+(d.status||'unknown'))
+    if(d.status==='failed'||d.status==='expired'){markBuyExpired();status($('buy-status'),'r','Session '+d.status)}
+    else status($('buy-status'),(d.status==='completed'?'g':'y'),'Status: '+(d.status||'unknown'))
+  }catch(e){status($('buy-status'),'r','Error: '+e.message)}
+})
+$('buy-revoke').addEventListener('click',async()=>{
+  if(!buySession)return
+  if(!confirm('Revoke this session? This is irreversible.'))return
+  try{
+    const r=await fetch(A+'/api/session/'+buySession.session_id+'/revoke',{method:'POST'});const d=await r.json()
+    $('buy-result').textContent=JSON.stringify(d,null,2)
+    markBuyExpired();status($('buy-status'),'r','Session revoked')
+    buySession=null
   }catch(e){status($('buy-status'),'r','Error: '+e.message)}
 })
 
