@@ -40,8 +40,9 @@ const PROVIDERS = {
     url: process.env.OPENAI_API_URL || 'https://api.openai.com/v1/chat/completions',
     key: process.env.OPENAI_API_KEY,
     keyEnv: 'OPENAI_API_KEY',
-    models: csv(process.env.OPENAI_MODELS).length ? csv(process.env.OPENAI_MODELS) : ['gpt-4o', 'gpt-4o-mini'],
-    extra: {},
+    models: csv(process.env.OPENAI_MODELS).length ? csv(process.env.OPENAI_MODELS) : ['gpt-5.6-luna', 'gpt-5.6-sol'],
+    tokenParam: 'max_completion_tokens',
+    extra: { reasoning_effort: 'none' },
   },
   openrouter: {
     label: 'OpenRouter',
@@ -104,7 +105,7 @@ function resolveLlm(providerId, model) {
   const wanted = typeof model === 'string' ? model.trim() : ''
   const chosen = wanted && MODEL_RE.test(wanted) ? wanted : (id === DEFAULT_PROVIDER ? MODEL : p.models[0])
   if (!chosen) return { error: `No model set for ${p.label}. Pick one or set ${id.toUpperCase()}_MODELS.` }
-  return { providerId: id, label: p.label, url: p.url, key: p.key, model: chosen, extra: p.extra || {} }
+  return { providerId: id, label: p.label, url: p.url, key: p.key, model: chosen, extra: p.extra || {}, tokenParam: p.tokenParam || 'max_tokens' }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1320,7 +1321,7 @@ function callModel(messages, res, llm) {
   const body = {
     model: llm.model,
     messages,
-    max_tokens: 8192,
+    [llm.tokenParam]: 8192,
     stream: true,
     tools: TOOLS,
     ...llm.extra,
@@ -1343,6 +1344,19 @@ function callModel(messages, res, llm) {
     const req = transport.request(options, (incoming) => {
       let buffer = ''
       let fullText = ''
+      if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
+        incoming.on('data', (c) => { buffer += c })
+        incoming.on('end', () => {
+          let msg = `HTTP ${incoming.statusCode} from ${llm.label}`
+          try {
+            const j = JSON.parse(buffer)
+            if (j.error?.message) msg += `: ${j.error.message}`
+          } catch {}
+          sse(res, 'agent.error', { code: 'API_ERROR', message: msg })
+          resolve('')
+        })
+        return
+      }
       // One id per round. callModel recurses once per tool round, and a shared
       // id made every round's narration pile into a single bubble.
       const roundId = generateId()
